@@ -1,0 +1,115 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Log in — BukaRide</title>
+  <link rel="stylesheet" href="css/style.css" />
+  <style>
+    body { display: flex; flex-direction: column; min-height: 100vh; background: var(--surface); }
+    .auth-wrap { flex: 1; display: flex; align-items: center; justify-content: center; padding: 40px 16px; }
+    .auth-card { background: var(--white); border: 1px solid var(--border); border-radius: var(--radius-xl); padding: 40px; width: 100%; max-width: 420px; box-shadow: var(--shadow-md); }
+    .auth-logo { font-family: var(--font-head); font-size: 1.5rem; font-weight: 800; color: var(--ink); margin-bottom: 8px; }
+    .auth-logo span { color: var(--teal); }
+    .auth-title { font-size: 1.3rem; margin-bottom: 6px; }
+    .auth-sub { font-size: 0.88rem; color: var(--ink-60); margin-bottom: 28px; }
+    .demo-box { background: var(--teal-ll); border: 1px solid var(--teal-l); border-radius: var(--radius-md); padding: 14px 16px; margin-bottom: 24px; font-size: 0.82rem; }
+    .demo-box strong { color: var(--teal-d); display: block; margin-bottom: 6px; }
+    .demo-row { display: flex; justify-content: space-between; padding: 3px 0; color: var(--ink-60); }
+    .demo-row span:last-child { font-weight: 600; color: var(--ink); font-family: var(--font-head); }
+    .demo-btn { background: none; border: none; color: var(--teal); font-size: 0.78rem; cursor: pointer; padding: 2px 0; text-decoration: underline; margin-top: 8px; }
+    .form-stack { display: flex; flex-direction: column; gap: 18px; }
+    .or-divider { display: flex; align-items: center; gap: 12px; color: var(--ink-60); font-size: 0.8rem; margin: 4px 0; }
+    .or-divider::before, .or-divider::after { content: ''; flex: 1; height: 1px; background: var(--border); }
+    .forgot-link { font-size: 0.82rem; color: var(--teal); text-align: right; display: block; margin-top: -8px; }
+  </style>
+</head>
+<body>
+
+<nav class="nav">
+  <div class="container nav-inner">
+    <a href="index.html" class="nav-logo">buka<span>ride</span></a>
+    <div class="nav-actions">
+      <span style="font-size:0.88rem; color:var(--ink-60)">No account?</span>
+      <a href="register.html" class="btn btn-primary btn-sm">Sign up</a>
+    </div>
+  </div>
+</nav>
+
+<div class="auth-wrap">
+  <div class="auth-card fade-up">
+    <div class="auth-logo">buka<span>ride</span></div>
+    <h2 class="auth-title">Welcome back</h2>
+    <p class="auth-sub">Log in to your BukaRide account</p>
+
+    <div class="demo-box">
+      <strong>🔑 Demo accounts</strong>
+      <div class="demo-row"><span>Admin</span><span>admin@bukaride.com / admin123</span></div>
+      <div class="demo-row"><span>Passenger</span><span>maria@example.com / pass123</span></div>
+      <div class="demo-row"><span>Driver</span><span>peter@example.com / driver123</span></div>
+      <button class="demo-btn" onclick="fillDemo('admin@bukaride.com','admin123')">Fill admin ↗</button>
+      <button class="demo-btn" style="margin-left:12px" onclick="fillDemo('maria@example.com','pass123')">Fill passenger ↗</button>
+      <button class="demo-btn" style="margin-left:12px" onclick="fillDemo('peter@example.com','driver123')">Fill driver ↗</button>
+    </div>
+
+    <div class="form-stack">
+      <div class="form-group">
+        <label class="form-label">Email address</label>
+        <input type="email" id="email" class="form-input" placeholder="you@example.com" autocomplete="email" />
+      </div>
+      <div class="form-group">
+        <label class="form-label">Password</label>
+        <input type="password" id="password" class="form-input" placeholder="••••••••" autocomplete="current-password" />
+        <a href="#" class="forgot-link">Forgot password?</a>
+      </div>
+      <div id="loginError" class="form-error" style="display:none;"></div>
+      <button class="btn btn-primary btn-block btn-lg" onclick="doLogin()">Log in</button>
+    </div>
+
+    <div class="or-divider" style="margin-top:20px;">or</div>
+    <p style="text-align:center; font-size:0.88rem; color:var(--ink-60); margin-top:8px;">
+      New to BukaRide? <a href="register.html" style="color:var(--teal); font-weight:600;">Create an account →</a>
+    </p>
+  </div>
+</div>
+
+<div id="toast-container"></div>
+<script src="js/app.js"></script>
+<script>
+  // Redirect if already logged in
+  if (Auth.init()) {
+    const u = Auth.currentUser;
+    if (u.role === 'admin') location.href = 'admin.html';
+    else if (u.role === 'driver') location.href = 'driver.html';
+    else location.href = 'passenger.html';
+  } else { DB.seed(); }
+
+  function fillDemo(email, pass) {
+    document.getElementById('email').value = email;
+    document.getElementById('password').value = pass;
+  }
+
+  function doLogin() {
+    const email = document.getElementById('email').value.trim();
+    const pass  = document.getElementById('password').value;
+    const errEl = document.getElementById('loginError');
+    errEl.style.display = 'none';
+
+    if (!email || !pass) { errEl.textContent = 'Please enter your email and password.'; errEl.style.display = 'block'; return; }
+
+    const result = Auth.login(email, pass);
+    if (!result.ok) { errEl.textContent = result.msg; errEl.style.display = 'block'; return; }
+
+    toast('Welcome back, ' + result.user.name.split(' ')[0] + '!', 'success');
+    setTimeout(() => {
+      const role = result.user.role;
+      if (role === 'admin') location.href = 'admin.html';
+      else if (role === 'driver') location.href = 'driver.html';
+      else location.href = 'passenger.html';
+    }, 600);
+  }
+
+  document.addEventListener('keydown', e => { if (e.key === 'Enter') doLogin(); });
+</script>
+</body>
+</html>

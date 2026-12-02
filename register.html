@@ -1,0 +1,415 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Sign up — BukaRide</title>
+  <link rel="stylesheet" href="css/style.css" />
+  <style>
+    body { background: var(--surface); min-height: 100vh; }
+    .reg-wrap { padding: 40px 16px; min-height: calc(100vh - 60px); display: flex; align-items: flex-start; justify-content: center; }
+    .reg-card { background: var(--white); border: 1px solid var(--border); border-radius: var(--radius-xl); padding: 36px; width: 100%; max-width: 520px; box-shadow: var(--shadow-md); }
+    .role-cards { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+    .role-card-opt {
+      border: 2px solid var(--border); border-radius: var(--radius-lg); padding: 20px;
+      cursor: pointer; transition: var(--transition); text-align: center;
+    }
+    .role-card-opt:hover { border-color: var(--teal-d); background: var(--teal-ll); }
+    .role-card-opt.selected { border-color: var(--teal); background: var(--teal-ll); }
+    .role-card-opt.selected-driver { border-color: var(--amber); background: var(--amber-l); }
+    .role-card-opt .rc-emoji { font-size: 2rem; margin-bottom: 8px; }
+    .role-card-opt h4 { margin-bottom: 4px; }
+    .role-card-opt p { font-size: 0.8rem; color: var(--ink-60); }
+    .role-card-opt .rc-price { margin-top: 8px; font-size: 0.78rem; font-weight: 700; color: var(--teal-d); font-family: var(--font-head); }
+    .role-card-opt.selected-driver .rc-price { color: var(--amber-d); }
+    .step-panel { display: none; }
+    .step-panel.active { display: block; }
+    .plan-cards { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-top: 6px; }
+    .plan-card {
+      border: 2px solid var(--border); border-radius: var(--radius-lg); padding: 18px;
+      cursor: pointer; transition: var(--transition);
+    }
+    .plan-card:hover { border-color: var(--teal); }
+    .plan-card.selected { border-color: var(--teal); background: var(--teal-ll); }
+    .plan-card.selected-driver { border-color: var(--amber); background: var(--amber-l); }
+    .plan-card .pc-price { font-family: var(--font-head); font-size: 1.6rem; font-weight: 800; margin-bottom: 2px; }
+    .plan-card .pc-period { font-size: 0.82rem; color: var(--ink-60); margin-bottom: 6px; }
+    .plan-card .pc-save { font-size: 0.75rem; font-weight: 700; color: var(--teal-d); }
+    .plan-card.selected-driver .pc-save { color: var(--amber-d); }
+    .pending-state { text-align: center; padding: 20px 0; }
+    .pending-icon-wrap { width: 72px; height: 72px; border-radius: 50%; background: var(--amber-l); display: flex; align-items: center; justify-content: center; font-size: 2rem; margin: 0 auto 16px; }
+    .success-icon-wrap { width: 72px; height: 72px; border-radius: 50%; background: var(--teal-ll); display: flex; align-items: center; justify-content: center; font-size: 2rem; margin: 0 auto 16px; }
+    .ref-chip { display: inline-block; background: var(--teal-l); color: var(--teal-d); padding: 5px 16px; border-radius: var(--radius-pill); font-family: var(--font-head); font-size: 0.85rem; font-weight: 700; margin: 8px 0; }
+    .step-nav { display: flex; justify-content: space-between; align-items: center; margin-top: 24px; padding-top: 20px; border-top: 1px solid var(--border); }
+  </style>
+</head>
+<body>
+
+<nav class="nav">
+  <div class="container nav-inner">
+    <a href="index.html" class="nav-logo">buka<span>ride</span></a>
+    <div class="nav-actions">
+      <span style="font-size:0.88rem; color:var(--ink-60)">Have an account?</span>
+      <a href="login.html" class="btn btn-outline btn-sm">Log in</a>
+    </div>
+  </div>
+</nav>
+
+<div class="reg-wrap">
+  <div class="reg-card fade-up">
+
+    <!-- Progress indicator -->
+    <div class="progress-steps mb-32" id="progressSteps">
+      <div class="ps active" id="ps1"><div class="ps-num">1</div><div class="ps-label">Your role</div></div>
+      <div class="ps-line" id="pl12"></div>
+      <div class="ps active" id="ps2"><div class="ps-num">2</div><div class="ps-label">Your details</div></div>
+      <div class="ps-line" id="pl23"></div>
+      <div class="ps" id="ps3"><div class="ps-num">3</div><div class="ps-label">Choose plan</div></div>
+      <div class="ps-line" id="pl34"></div>
+      <div class="ps" id="ps4"><div class="ps-num">4</div><div class="ps-label">Pay &amp; verify</div></div>
+    </div>
+
+    <!-- STEP 1: Role selection -->
+    <div class="step-panel active" id="step1">
+      <h3 style="margin-bottom:6px">How will you use BukaRide?</h3>
+      <p class="text-muted text-sm mb-24">Choose your account type to get started.</p>
+      <div class="role-cards">
+        <div class="role-card-opt" id="rolePassCard" onclick="selectRole('passenger')">
+          <div class="rc-emoji">🚕</div>
+          <h4>Passenger</h4>
+          <p>I want to request rides around Buka & Arawa</p>
+          <div class="rc-price">From $5/month</div>
+        </div>
+        <div class="role-card-opt" id="roleDriverCard" onclick="selectRole('driver')">
+          <div class="rc-emoji">🛻</div>
+          <h4>Taxi Driver</h4>
+          <p>I want to receive ride requests from passengers</p>
+          <div class="rc-price rc-price-driver" style="color:var(--amber-d)">From $15/month</div>
+        </div>
+      </div>
+      <div id="step1Error" class="form-error mt-12" style="display:none">Please select a role to continue.</div>
+      <div class="step-nav">
+        <span></span>
+        <button class="btn btn-primary" onclick="goStep(2)">Continue →</button>
+      </div>
+    </div>
+
+    <!-- STEP 2: Personal details -->
+    <div class="step-panel" id="step2">
+      <h3 style="margin-bottom:6px" id="step2Title">Create your account</h3>
+      <p class="text-muted text-sm mb-24">Enter your details below.</p>
+      <div style="display:flex; flex-direction:column; gap:16px;">
+        <div class="form-group">
+          <label class="form-label">Full name</label>
+          <input type="text" id="regName" class="form-input" placeholder="e.g. Maria Toroama" />
+        </div>
+        <div class="grid-2">
+          <div class="form-group">
+            <label class="form-label">Email address</label>
+            <input type="email" id="regEmail" class="form-input" placeholder="you@example.com" />
+          </div>
+          <div class="form-group">
+            <label class="form-label">Password</label>
+            <input type="password" id="regPassword" class="form-input" placeholder="Min. 6 characters" />
+          </div>
+        </div>
+        <div class="form-group">
+          <label class="form-label">Phone number</label>
+          <input type="tel" id="regPhone" class="form-input" placeholder="+675 7XXX XXXX" />
+        </div>
+        <div class="form-group">
+          <label class="form-label">Town</label>
+          <select id="regTown" class="form-select">
+            <option value="">Select your town...</option>
+            <option value="Buka Town">Buka Town</option>
+            <option value="Arawa Town">Arawa Town</option>
+          </select>
+        </div>
+        <div class="form-group" id="vehicleGroup" style="display:none">
+          <label class="form-label">Vehicle description &amp; plate number</label>
+          <input type="text" id="regVehicle" class="form-input" placeholder="e.g. PNG 1234 — Toyota Hilux, White" />
+        </div>
+        <div id="step2Error" class="form-error" style="display:none"></div>
+      </div>
+      <div class="step-nav">
+        <button class="btn btn-outline" onclick="goStep(1)">← Back</button>
+        <button class="btn btn-primary" onclick="goStep(3)">Continue →</button>
+      </div>
+    </div>
+
+    <!-- STEP 3: Plan selection -->
+    <div class="step-panel" id="step3">
+      <h3 style="margin-bottom:6px">Choose your plan</h3>
+      <p class="text-muted text-sm mb-24" id="planSubtitle">Select monthly or annual access.</p>
+      <div class="plan-cards">
+        <div class="plan-card" id="planMonthCard" onclick="selectPlan('monthly')">
+          <div class="pc-price" id="planMonthPrice">$5</div>
+          <div class="pc-period">per month</div>
+          <div style="font-size:0.85rem; font-weight:600; margin-top:6px">Monthly</div>
+          <div style="font-size:0.8rem; color:var(--ink-60); margin-top:4px">Flexible, renew monthly</div>
+        </div>
+        <div class="plan-card" id="planAnnualCard" onclick="selectPlan('annual')">
+          <div class="pc-price" id="planAnnualPrice">$50</div>
+          <div class="pc-period">per year</div>
+          <div style="font-size:0.85rem; font-weight:600; margin-top:6px">Annual</div>
+          <div class="pc-save" id="planSaveText">Save ~17% vs monthly</div>
+        </div>
+      </div>
+      <div id="selectedPlanSummary" style="margin-top:20px; padding:14px; background:var(--surface); border-radius:var(--radius-md); font-size:0.88rem; display:none;">
+        <div style="display:flex; justify-content:space-between;">
+          <span class="text-muted">Plan selected</span>
+          <strong id="planSummaryText"></strong>
+        </div>
+      </div>
+      <div id="step3Error" class="form-error mt-12" style="display:none">Please select a plan.</div>
+      <div class="step-nav">
+        <button class="btn btn-outline" onclick="goStep(2)">← Back</button>
+        <button class="btn btn-primary" onclick="goStep(4)">Continue to payment →</button>
+      </div>
+    </div>
+
+    <!-- STEP 4: Payment -->
+    <div class="step-panel" id="step4">
+      <h3 style="margin-bottom:6px">Pay by bank transfer</h3>
+      <p class="text-muted text-sm mb-20">Transfer the exact amount below, then upload your proof of payment.</p>
+      <div class="bank-box mb-20">
+        <h4>BSP Bank transfer details</h4>
+        <div class="bank-row">
+          <span class="bk bk-key">Bank</span>
+          <div style="display:flex; align-items:center; gap:6px"><span class="bk bk-val">BSP (Bank South Pacific)</span></div>
+        </div>
+        <div class="bank-row">
+          <span class="bk bk-key">Account name</span>
+          <div style="display:flex; align-items:center; gap:6px">
+            <span class="bk bk-val">BukaRide Ltd.</span>
+            <button class="bk-copy" onclick="copyText('BukaRide Ltd.', this)">Copy</button>
+          </div>
+        </div>
+        <div class="bank-row">
+          <span class="bk bk-key">Account number</span>
+          <div style="display:flex; align-items:center; gap:6px">
+            <span class="bk bk-val">1000 2345 6789</span>
+            <button class="bk-copy" onclick="copyText('100023456789', this)">Copy</button>
+          </div>
+        </div>
+        <div class="bank-row">
+          <span class="bk bk-key">Currency</span>
+          <span class="bk bk-val">USD</span>
+        </div>
+        <div class="bank-row">
+          <span class="bk bk-key">Amount to transfer</span>
+          <div style="display:flex; align-items:center; gap:6px">
+            <span class="bk bk-val" id="payAmountDisplay" style="color:var(--teal-d); font-size:1.05rem">$5.00</span>
+            <button class="bk-copy" id="payAmountCopy" onclick="copyText('5', this)">Copy</button>
+          </div>
+        </div>
+        <div class="bank-row">
+          <span class="bk bk-key">Payment reference</span>
+          <div style="display:flex; align-items:center; gap:6px">
+            <span class="bk bk-val" id="payRefDisplay">BKR-P-XXXX</span>
+            <button class="bk-copy" id="payRefCopy" onclick="copyRef()">Copy</button>
+          </div>
+        </div>
+      </div>
+      <div class="form-group mb-20">
+        <label class="form-label">Upload proof of payment</label>
+        <div class="upload-zone" id="uploadZone" onclick="document.getElementById('fileInput').click()">
+          <div class="upload-icon">📎</div>
+          <h4>Tap to attach your receipt</h4>
+          <p>Screenshot, photo, or PDF · Max 10MB</p>
+          <input type="file" id="fileInput" accept="image/*,.pdf" onchange="handleFileSelect(this)" />
+        </div>
+        <div id="filePreview" style="display:none; margin-top:8px;">
+          <div style="display:flex; align-items:center; gap:8px; padding:10px 12px; background:var(--teal-ll); border:1px solid var(--teal-l); border-radius:var(--radius-md);">
+            <span style="font-size:1.1rem">✅</span>
+            <span id="fileNameDisplay" style="font-size:0.85rem; font-weight:500; flex:1"></span>
+            <button style="background:none;border:none;color:var(--ink-60);cursor:pointer;font-size:1rem;" onclick="clearFile()">✕</button>
+          </div>
+        </div>
+      </div>
+      <div id="step4Error" class="form-error mb-12" style="display:none"></div>
+      <button class="btn btn-primary btn-block btn-lg" id="submitBtn" onclick="submitRegistration()">
+        Submit for review
+      </button>
+      <p style="text-align:center; font-size:0.78rem; color:var(--ink-60); margin-top:10px;">Your account will be activated within 2–4 hours after payment is verified.</p>
+      <div class="step-nav" style="border-top:1px solid var(--border); margin-top:16px; padding-top:16px;">
+        <button class="btn btn-outline btn-sm" onclick="goStep(3)">← Back</button>
+        <span></span>
+      </div>
+    </div>
+
+    <!-- STEP 5: Pending -->
+    <div class="step-panel" id="step5">
+      <div class="pending-state">
+        <div class="pending-icon-wrap">⏳</div>
+        <h3 style="margin-bottom:8px">Payment under review</h3>
+        <p class="text-muted text-sm" style="margin-bottom:16px">Your proof of payment has been submitted. Our team will verify it within <strong>2–4 hours</strong> during business hours.</p>
+        <div class="ref-chip" id="pendingRefDisplay">BKR-P-XXXX</div>
+        <p class="text-muted text-sm mt-12" style="margin-bottom:24px">You'll receive an SMS once your account is activated. Save your reference number above.</p>
+        <div style="display:flex; flex-direction:column; gap:10px;">
+          <a href="login.html" class="btn btn-primary btn-block">Go to login</a>
+          <a href="index.html" class="btn btn-outline btn-block">Back to home</a>
+        </div>
+      </div>
+    </div>
+
+  </div>
+</div>
+
+<div id="toast-container"></div>
+<script src="js/app.js"></script>
+<script>
+  DB.seed();
+
+  let currentStep = 1;
+  let selectedRole = null;
+  let selectedPlan = null;
+  let uploadedFile = null;
+  let payRef = '';
+
+  // Pre-fill from URL params
+  const params = new URLSearchParams(window.location.search);
+  if (params.get('role')) { setTimeout(() => selectRole(params.get('role')), 0); }
+  if (params.get('plan')) { setTimeout(() => { selectPlan(params.get('plan')); }, 100); }
+
+  function updateProgressSteps(step) {
+    for (let i = 1; i <= 4; i++) {
+      const ps = document.getElementById('ps' + i);
+      ps.classList.remove('active', 'done');
+      if (i < step) ps.classList.add('done');
+      else if (i === step) ps.classList.add('active');
+      if (i < 4) {
+        const line = document.getElementById('pl' + i + (i + 1));
+        if (line) line.classList.toggle('done', i < step);
+      }
+    }
+  }
+
+  function goStep(n) {
+    if (n === 2 && !selectedRole) {
+      document.getElementById('step1Error').style.display = 'block'; return;
+    }
+    if (n === 3) {
+      const name = document.getElementById('regName').value.trim();
+      const email = document.getElementById('regEmail').value.trim();
+      const pass = document.getElementById('regPassword').value;
+      const phone = document.getElementById('regPhone').value.trim();
+      const town = document.getElementById('regTown').value;
+      const err = document.getElementById('step2Error');
+      err.style.display = 'none';
+      if (!name) { err.textContent = 'Please enter your full name.'; err.style.display = 'block'; return; }
+      if (!email || !email.includes('@')) { err.textContent = 'Please enter a valid email address.'; err.style.display = 'block'; return; }
+      if (pass.length < 6) { err.textContent = 'Password must be at least 6 characters.'; err.style.display = 'block'; return; }
+      if (!phone) { err.textContent = 'Please enter your phone number.'; err.style.display = 'block'; return; }
+      if (!town) { err.textContent = 'Please select your town.'; err.style.display = 'block'; return; }
+      if (selectedRole === 'driver' && !document.getElementById('regVehicle').value.trim()) {
+        err.textContent = 'Please enter your vehicle details.'; err.style.display = 'block'; return;
+      }
+    }
+    if (n === 4) {
+      if (!selectedPlan) { document.getElementById('step3Error').style.display = 'block'; return; }
+      const amounts = { passenger: { monthly: 5, annual: 50 }, driver: { monthly: 15, annual: 150 } };
+      const amount = amounts[selectedRole][selectedPlan];
+      payRef = genRef(selectedRole);
+      document.getElementById('payAmountDisplay').textContent = '$' + amount + '.00';
+      document.getElementById('payAmountCopy').setAttribute('onclick', "copyText('" + amount + "', this)");
+      document.getElementById('payRefDisplay').textContent = payRef;
+    }
+    document.getElementById('step' + currentStep).classList.remove('active');
+    currentStep = n;
+    document.getElementById('step' + currentStep).classList.add('active');
+    if (n <= 4) updateProgressSteps(n);
+    document.querySelector('.reg-card').scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }
+
+  function selectRole(role) {
+    selectedRole = role;
+    document.getElementById('rolePassCard').classList.toggle('selected', role === 'passenger');
+    document.getElementById('roleDriverCard').classList.toggle('selected-driver', role === 'driver');
+    document.getElementById('vehicleGroup').style.display = role === 'driver' ? 'flex' : 'none';
+    document.getElementById('step2Title').textContent = role === 'driver' ? 'Register as taxi driver' : 'Create passenger account';
+    document.getElementById('step1Error').style.display = 'none';
+    // Update plan prices
+    const prices = role === 'driver' ? { monthly: '$15', annual: '$150', save: 'Save ~17%' } : { monthly: '$5', annual: '$50', save: 'Save ~17%' };
+    document.getElementById('planMonthPrice').textContent = prices.monthly;
+    document.getElementById('planAnnualPrice').textContent = prices.annual;
+    document.getElementById('planSaveText').textContent = prices.save;
+  }
+
+  function selectPlan(plan) {
+    selectedPlan = plan;
+    const isDriver = selectedRole === 'driver';
+    document.getElementById('planMonthCard').className = 'plan-card' + (plan === 'monthly' ? (isDriver ? ' selected-driver' : ' selected') : '');
+    document.getElementById('planAnnualCard').className = 'plan-card' + (plan === 'annual' ? (isDriver ? ' selected-driver' : ' selected') : '');
+    document.getElementById('step3Error').style.display = 'none';
+    const amounts = { passenger: { monthly: '$5/month', annual: '$50/year' }, driver: { monthly: '$15/month', annual: '$150/year' } };
+    const roleKey = isDriver ? 'driver' : 'passenger';
+    document.getElementById('planSummaryText').textContent = (plan === 'monthly' ? 'Monthly' : 'Annual') + ' — ' + amounts[roleKey][plan];
+    document.getElementById('selectedPlanSummary').style.display = 'block';
+  }
+
+  function handleFileSelect(input) {
+    if (input.files && input.files[0]) {
+      uploadedFile = input.files[0];
+      document.getElementById('fileNameDisplay').textContent = uploadedFile.name;
+      document.getElementById('filePreview').style.display = 'block';
+      document.getElementById('uploadZone').classList.add('has-file');
+    }
+  }
+
+  function clearFile() {
+    uploadedFile = null;
+    document.getElementById('fileInput').value = '';
+    document.getElementById('filePreview').style.display = 'none';
+    document.getElementById('uploadZone').classList.remove('has-file');
+  }
+
+  function copyRef() { copyText(payRef, document.getElementById('payRefCopy')); }
+
+  function submitRegistration() {
+    const err = document.getElementById('step4Error');
+    err.style.display = 'none';
+    if (!uploadedFile) {
+      // Allow demo without real file
+      toast('Demo mode: proceeding without file upload', '');
+    }
+    const amounts = { passenger: { monthly: 5, annual: 50 }, driver: { monthly: 15, annual: 150 } };
+    const roleKey = selectedRole === 'driver' ? 'driver' : 'passenger';
+    const amount = amounts[roleKey][selectedPlan];
+    const userData = {
+      role: selectedRole,
+      name: document.getElementById('regName').value.trim(),
+      email: document.getElementById('regEmail').value.trim(),
+      password: document.getElementById('regPassword').value,
+      phone: document.getElementById('regPhone').value.trim(),
+      town: document.getElementById('regTown').value,
+      plan: selectedPlan,
+      planAmount: amount,
+    };
+    if (selectedRole === 'driver') userData.vehicle = document.getElementById('regVehicle').value.trim();
+
+    const result = Auth.register(userData);
+    if (!result.ok) { err.textContent = result.msg; err.style.display = 'block'; return; }
+
+    DB.addPayment({
+      id: genId('pay'),
+      userId: result.user.id,
+      userName: userData.name,
+      userRole: selectedRole,
+      plan: selectedPlan,
+      amount,
+      ref: payRef,
+      status: 'pending',
+      submittedAt: new Date().toISOString(),
+      fileName: uploadedFile ? uploadedFile.name : 'proof.jpg',
+    });
+
+    document.getElementById('pendingRefDisplay').textContent = payRef;
+    document.getElementById('step4').classList.remove('active');
+    document.getElementById('progressSteps').style.display = 'none';
+    document.getElementById('step5').classList.add('active');
+    toast('Application submitted! We\'ll review it within 2–4 hours.', 'success');
+  }
+</script>
+</body>
+</html>
