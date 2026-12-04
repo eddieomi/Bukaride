@@ -1,189 +1,184 @@
-// BukaRide - Local Database (localStorage-based, replace with real backend)
-const DB = {
-  _key: 'bukaride_db',
+/**
+ * Bukaride Frontend API Client (Replaces localStorage demo DB)
+ * Connects GitHub Pages frontend to the live Node.js/Express backend on Render.
+ */
 
-  _defaults() {
-    return {
-      users: [
-        {
-          id: 'admin_001', role: 'admin', name: 'BukaRide Admin',
-          email: 'admin@bukaride.pg', password: 'admin123',
-          createdAt: new Date().toISOString()
+// 1. UPDATE THIS URL once Render gives you your live backend web service URL
+const API_BASE_URL = window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1'
+    ? 'http://localhost:4000/api'
+    : 'https://bukaride-api.onrender.com/api';
+
+const SOCKET_URL = API_BASE_URL.replace('/api', '');
+
+/**
+ * Core HTTP helper that automatically sends HTTP-Only session cookies
+ * and handles JSON parsing and API error responses.
+ */
+async function apiRequest(endpoint, options = {}) {
+    const isFormData = options.body instanceof FormData;
+
+    const config = {
+        ...options,
+        credentials: 'include', // CRITICAL: Sends/receives secure HTTP-only cookies across domains
+        headers: {
+            ...(isFormData ? {} : { 'Content-Type': 'application/json' }),
+            ...(options.headers || {})
         }
-      ],
-      sessions: {},
-      payments: [
-        {
-          id: 'pay_001', userId: 'demo_pass', refCode: 'BKR-P-0041',
-          plan: 'monthly', amount: 5, role: 'passenger',
-          status: 'pending', submittedAt: new Date(Date.now() - 3600000).toISOString(),
-          proofFilename: 'proof_transfer.jpg', name: 'John Toropo', phone: '+675 7234 0041', town: 'Buka Town'
-        },
-        {
-          id: 'pay_002', userId: 'demo_driv', refCode: 'BKR-D-0012',
-          plan: 'annual', amount: 150, role: 'driver',
-          status: 'pending', submittedAt: new Date(Date.now() - 7200000).toISOString(),
-          proofFilename: 'bsp_transfer.png', name: 'Anna Kupuna', phone: '+675 7345 0012', town: 'Arawa Town',
-          vehicle: 'PNG 1234'
-        },
-        {
-          id: 'pay_003', userId: 'demo_pass2', refCode: 'BKR-P-0042',
-          plan: 'monthly', amount: 5, role: 'passenger',
-          status: 'pending', submittedAt: new Date(Date.now() - 1800000).toISOString(),
-          proofFilename: 'screenshot.png', name: 'Sarah Bana', phone: '+675 7456 0042', town: 'Buka Town'
-        }
-      ],
-      rides: [
-        { id: 'ride_001', passengerId: 'usr_mt', driverId: 'usr_pk', from: 'Buka Town Centre', to: 'Buka General Hospital', status: 'completed', date: new Date(Date.now() - 86400000).toISOString() },
-        { id: 'ride_002', passengerId: 'usr_mt', driverId: 'usr_rn', from: 'Market Street', to: 'Kokopau Wharf', status: 'completed', date: new Date(Date.now() - 172800000).toISOString() }
-      ],
-      stats: { totalRides: 284, totalRevenue: 2145, bukaTown: 38, arawatown: 27 }
     };
-  },
 
-  load() {
     try {
-      const raw = localStorage.getItem(this._key);
-      if (!raw) { const d = this._defaults(); localStorage.setItem(this._key, JSON.stringify(d)); return d; }
-      return JSON.parse(raw);
-    } catch { return this._defaults(); }
-  },
+        const response = await fetch(`${API_BASE_URL}${endpoint}`, config);
+        const data = await response.json().catch(() => ({}));
 
-  save(data) {
-    localStorage.setItem(this._key, JSON.stringify(data));
-  },
+        if (!response.ok) {
+            throw new Error(data.error || `Request failed with status ${response.status}`);
+        }
 
-  getUsers() { return this.load().users; },
-  getPayments() { return this.load().payments; },
-  getRides() { return this.load().rides; },
-  getStats() { return this.load().stats; },
-
-  getUserByEmail(email) {
-    return this.getUsers().find(u => u.email === email);
-  },
-
-  getUserById(id) {
-    return this.getUsers().find(u => u.id === id);
-  },
-
-  createUser(data) {
-    const db = this.load();
-    const user = { ...data, id: 'usr_' + Date.now(), createdAt: new Date().toISOString() };
-    db.users.push(user);
-    this.save(db);
-    return user;
-  },
-
-  createPayment(data) {
-    const db = this.load();
-    const pay = { ...data, id: 'pay_' + Date.now(), submittedAt: new Date().toISOString() };
-    db.payments.push(pay);
-    this.save(db);
-    return pay;
-  },
-
-  updatePaymentStatus(payId, status) {
-    const db = this.load();
-    const idx = db.payments.findIndex(p => p.id === payId);
-    if (idx !== -1) { db.payments[idx].status = status; db.payments[idx].reviewedAt = new Date().toISOString(); }
-    this.save(db);
-  },
-
-  activateUser(userId, plan, role) {
-    const db = this.load();
-    const idx = db.users.findIndex(u => u.id === userId);
-    const now = new Date();
-    const expiry = new Date(now);
-    if (plan === 'monthly') expiry.setMonth(expiry.getMonth() + 1);
-    else expiry.setFullYear(expiry.getFullYear() + 1);
-    if (idx !== -1) {
-      db.users[idx].subscriptionStatus = 'active';
-      db.users[idx].subscriptionPlan = plan;
-      db.users[idx].subscriptionExpiry = expiry.toISOString();
+        return data;
+    } catch (error) {
+        console.error(`API Error [${endpoint}]:`, error.message);
+        throw error;
     }
-    this.save(db);
-  },
+}
 
-  setSession(userId) {
-    const db = this.load();
-    const token = 'tok_' + Math.random().toString(36).slice(2);
-    db.sessions[token] = { userId, createdAt: new Date().toISOString() };
-    this.save(db);
-    localStorage.setItem('bukaride_session', token);
-    return token;
-  },
+/**
+ * Bukaride Database & API Service
+ */
+const BukarideDB = {
+    // ========================================================================
+    // 1. AUTHENTICATION & SESSION MANAGEMENT
+    // ========================================================================
 
-  getSession() {
-    const token = localStorage.getItem('bukaride_session');
-    if (!token) return null;
-    const db = this.load();
-    const session = db.sessions[token];
-    if (!session) return null;
-    return this.getUserById(session.userId);
-  },
+    async register(userData) {
+        // userData: { fullName, email, phone, password, role, emergencyName, emergencyPhone, tosAccepted }
+        return apiRequest('/auth/register', {
+            method: 'POST',
+            body: JSON.stringify(userData)
+        });
+    },
 
-  clearSession() {
-    const token = localStorage.getItem('bukaride_session');
-    if (token) {
-      const db = this.load();
-      delete db.sessions[token];
-      this.save(db);
+    async login(email, password) {
+        const data = await apiRequest('/auth/login', {
+            method: 'POST',
+            body: JSON.stringify({ email, password })
+        });
+        // Store non-sensitive UI profile state for quick rendering (Auth token stays in HTTP-only cookie)
+        if (data.user) {
+            sessionStorage.setItem('bukaride_user', JSON.stringify(data.user));
+        }
+        return data;
+    },
+
+    async logout() {
+        sessionStorage.removeItem('bukaride_user');
+        return apiRequest('/auth/logout', { method: 'POST' }).catch(() => {});
+    },
+
+    getCurrentUser() {
+        try {
+            const raw = sessionStorage.getItem('bukaride_user');
+            return raw ? JSON.parse(raw) : null;
+        } catch {
+            return null;
+        }
+    },
+
+    // ========================================================================
+    // 2. RIDE LIFECYCLE OPERATIONS
+    // ========================================================================
+
+    async requestRide(pickupAddress, dropoffAddress, fareAmount) {
+        return apiRequest('/rides/request', {
+            method: 'POST',
+            body: JSON.stringify({ pickupAddress, dropoffAddress, fareAmount })
+        });
+    },
+
+    async acceptRide(rideId) {
+        return apiRequest(`/rides/${encodeURIComponent(rideId)}/accept`, {
+            method: 'PATCH'
+        });
+    },
+
+    async updateRideStatus(rideId, status, cancellationReason = null) {
+        return apiRequest(`/rides/${encodeURIComponent(rideId)}/status`, {
+            method: 'PATCH',
+            body: JSON.stringify({ status, cancellationReason })
+        });
+    },
+
+    async getMyRides() {
+        return apiRequest('/rides/my-rides', { method: 'GET' });
+    },
+
+    // ========================================================================
+    // 3. SECURE PAYMENT PROOFS & ADMIN REVIEWS
+    // ========================================================================
+
+    async uploadPaymentProof(rideId, amount, paymentMethod, file) {
+        const formData = new FormData();
+        formData.append('amount', amount);
+        formData.append('paymentMethod', paymentMethod);
+        formData.append('receipt', file); // Must match upload.single('receipt') on server
+
+        return apiRequest(`/payments/${encodeURIComponent(rideId)}/proof`, {
+            method: 'POST',
+            body: formData
+        });
+    },
+
+    async reviewPayment(paymentId, decision, rejectionReason = '') {
+        // decision: 'approved' | 'rejected'
+        return apiRequest(`/admin/payments/${encodeURIComponent(paymentId)}/review`, {
+            method: 'PATCH',
+            body: JSON.stringify({ decision, rejectionReason })
+        });
+    },
+
+    // ========================================================================
+    // 4. SAFETY & SOS INCIDENT REPORTING
+    // ========================================================================
+
+    async reportIncident(rideId, severity, description) {
+        // severity: 'low' | 'medium' | 'high' | 'sos_emergency'
+        return apiRequest('/safety/incidents', {
+            method: 'POST',
+            body: JSON.stringify({ rideId, severity, description })
+        });
+    },
+
+    // ========================================================================
+    // 5. REAL-TIME WEBSOCKETS (LIVE RIDE & SOS UPDATES)
+    // ========================================================================
+
+    connectLiveUpdates(handlers = {}) {
+        if (typeof io === 'undefined') {
+            console.warn('Socket.io client script not loaded in HTML.');
+            return null;
+        }
+
+        const user = this.getCurrentUser();
+        if (!user) return null;
+
+        const socket = io(SOCKET_URL, { withCredentials: true });
+
+        socket.on('connect', () => {
+            socket.emit('join_room', { userId: user.id, role: user.role });
+        });
+
+        if (handlers.onNewRideRequest) {
+            socket.on('ride:new_request', handlers.onNewRideRequest);
+        }
+        if (handlers.onRideStatusUpdated) {
+            socket.on('ride:status_updated', handlers.onRideStatusUpdated);
+        }
+        if (handlers.onSosTriggered) {
+            socket.on('safety:sos_triggered', handlers.onSosTriggered);
+        }
+
+        return socket;
     }
-    localStorage.removeItem('bukaride_session');
-  },
-
-  getPendingPayments() {
-    return this.getPayments().filter(p => p.status === 'pending');
-  },
-
-  getActiveUsers() {
-    return this.getUsers().filter(u => u.subscriptionStatus === 'active');
-  },
-
-  getUserRides(userId) {
-    const rides = this.getRides();
-    const user = this.getUserById(userId);
-    if (!user) return [];
-    if (user.role === 'passenger') return rides.filter(r => r.passengerId === userId);
-    if (user.role === 'driver') return rides.filter(r => r.driverId === userId);
-    return rides;
-  },
-
-  getOnlineDrivers() {
-    const db = this.load();
-    return (db.onlineDrivers || []);
-  },
-
-  setDriverOnline(driverId, online) {
-    const db = this.load();
-    if (!db.onlineDrivers) db.onlineDrivers = [];
-    if (online && !db.onlineDrivers.includes(driverId)) db.onlineDrivers.push(driverId);
-    if (!online) db.onlineDrivers = db.onlineDrivers.filter(id => id !== driverId);
-    this.save(db);
-  },
-
-  createRideRequest(data) {
-    const db = this.load();
-    if (!db.rideRequests) db.rideRequests = [];
-    const req = { ...data, id: 'req_' + Date.now(), status: 'pending', createdAt: new Date().toISOString() };
-    db.rideRequests.push(req);
-    this.save(db);
-    return req;
-  },
-
-  getRideRequests() {
-    const db = this.load();
-    return db.rideRequests || [];
-  },
-
-  updateRideRequest(reqId, update) {
-    const db = this.load();
-    if (!db.rideRequests) db.rideRequests = [];
-    const idx = db.rideRequests.findIndex(r => r.id === reqId);
-    if (idx !== -1) Object.assign(db.rideRequests[idx], update);
-    this.save(db);
-  }
 };
 
-window.DB = DB;
-
+// Expose globally for existing scripts (app.js, pages.js)
+window.BukarideDB = BukarideDB;
