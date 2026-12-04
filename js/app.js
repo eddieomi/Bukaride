@@ -1,11 +1,20 @@
-// BukaRide - Router & Utilities
+// BukaRide - Router & Utilities (Connected to Live Backend API)
 const App = {
   currentUser: null,
 
-  init() {
+  async init() {
     this.currentUser = DB.getSession();
     this.route();
     this.bindGlobalEvents();
+
+    // Refresh user status silently from server in case admin approved subscription
+    if (this.currentUser) {
+      const freshUser = await DB.refreshProfile();
+      if (freshUser && freshUser.subscriptionStatus !== this.currentUser.subscriptionStatus) {
+        this.currentUser = freshUser;
+        this.route();
+      }
+    }
   },
 
   route() {
@@ -39,17 +48,19 @@ const App = {
     this.render(page);
   },
 
-  login(email, password) {
-    const user = DB.getUserByEmail(email);
-    if (!user || user.password !== password) return { ok: false, error: 'Invalid email or password.' };
-    DB.setSession(user.id);
-    this.currentUser = user;
-    this.route();
-    return { ok: true };
+  async login(email, password) {
+    try {
+      const data = await DB.login(email, password);
+      this.currentUser = data.user;
+      this.route();
+      return { ok: true };
+    } catch (err) {
+      return { ok: false, error: err.message || 'Invalid email or password.' };
+    }
   },
 
-  logout() {
-    DB.clearSession();
+  async logout() {
+    await DB.logout();
     this.currentUser = null;
     this.render('home');
   },
@@ -99,4 +110,3 @@ const App = {
 };
 
 window.App = App;
-
