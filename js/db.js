@@ -18,7 +18,7 @@ async function apiRequest(endpoint, options = {}) {
 
     const config = {
         ...options,
-        credentials: 'include', // CRITICAL: Sends/receives secure HTTP-only cookies across domains
+        credentials: 'include', // Sends/receives secure HTTP-only cookies across domains
         headers: {
             ...(isFormData ? {} : { 'Content-Type': 'application/json' }),
             ...(options.headers || {})
@@ -49,10 +49,14 @@ const BukarideDB = {
     // ========================================================================
 
     async register(userData) {
-        return apiRequest('/auth/register', {
+        const data = await apiRequest('/auth/register', {
             method: 'POST',
             body: JSON.stringify(userData)
         });
+        if (data.user) {
+            sessionStorage.setItem('bukaride_user', JSON.stringify(data.user));
+        }
+        return data;
     },
 
     async login(email, password) {
@@ -71,6 +75,19 @@ const BukarideDB = {
         return apiRequest('/auth/logout', { method: 'POST' }).catch(() => {});
     },
 
+    async refreshProfile() {
+        try {
+            const data = await apiRequest('/auth/me', { method: 'GET' });
+            if (data.user) {
+                sessionStorage.setItem('bukaride_user', JSON.stringify(data.user));
+                return data.user;
+            }
+        } catch {
+            sessionStorage.removeItem('bukaride_user');
+        }
+        return null;
+    },
+
     getCurrentUser() {
         try {
             const raw = sessionStorage.getItem('bukaride_user');
@@ -80,7 +97,7 @@ const BukarideDB = {
         }
     },
 
-    async init() {
+    init() {
         return this.getCurrentUser();
     },
 
@@ -89,14 +106,57 @@ const BukarideDB = {
     },
 
     // ========================================================================
-    // 2. RIDE LIFECYCLE OPERATIONS
+    // 2. SUBSCRIPTION PAYMENTS & PROOF UPLOADS
     // ========================================================================
 
-    async requestRide(pickupAddress, dropoffAddress, fareAmount) {
+    async createSubscriptionPayment(paymentData) {
+        return apiRequest('/payments/subscription', {
+            method: 'POST',
+            body: JSON.stringify(paymentData)
+        });
+    },
+
+    async uploadPaymentProof(paymentId, file) {
+        const formData = new FormData();
+        formData.append('receipt', file);
+
+        return apiRequest(`/payments/${encodeURIComponent(paymentId)}/proof`, {
+            method: 'POST',
+            body: formData
+        });
+    },
+
+    // ========================================================================
+    // 3. RIDE LIFECYCLE & DRIVER ONLINE STATUS
+    // ========================================================================
+
+    async getOnlineDrivers() {
+        const data = await apiRequest('/drivers/online', { method: 'GET' });
+        return data.drivers || [];
+    },
+
+    async setDriverOnline(isOnline) {
+        return apiRequest('/drivers/online', {
+            method: 'PATCH',
+            body: JSON.stringify({ isOnline })
+        });
+    },
+
+    async createRideRequest(rideData) {
         return apiRequest('/rides/request', {
             method: 'POST',
-            body: JSON.stringify({ pickupAddress, dropoffAddress, fareAmount })
+            body: JSON.stringify(rideData)
         });
+    },
+
+    async getPendingRideRequests() {
+        const data = await apiRequest('/rides/pending', { method: 'GET' });
+        return data.requests || [];
+    },
+
+    async getMyRides() {
+        const data = await apiRequest('/rides/my-rides', { method: 'GET' });
+        return data.rides || [];
     },
 
     async acceptRide(rideId) {
@@ -105,31 +165,19 @@ const BukarideDB = {
         });
     },
 
-    async updateRideStatus(rideId, status, cancellationReason = null) {
+    async updateRideStatus(rideId, status) {
         return apiRequest(`/rides/${encodeURIComponent(rideId)}/status`, {
             method: 'PATCH',
-            body: JSON.stringify({ status, cancellationReason })
+            body: JSON.stringify({ status })
         });
     },
 
-    async getMyRides() {
-        return apiRequest('/rides/my-rides', { method: 'GET' });
-    },
-
     // ========================================================================
-    // 3. SECURE PAYMENT PROOFS & ADMIN REVIEWS
+    // 4. ADMIN DASHBOARD & PAYMENT REVIEWS
     // ========================================================================
 
-    async uploadPaymentProof(rideId, amount, paymentMethod, file) {
-        const formData = new FormData();
-        formData.append('amount', amount);
-        formData.append('paymentMethod', paymentMethod);
-        formData.append('receipt', file);
-
-        return apiRequest(`/payments/${encodeURIComponent(rideId)}/proof`, {
-            method: 'POST',
-            body: formData
-        });
+    async getAdminDashboard() {
+        return apiRequest('/admin/dashboard', { method: 'GET' });
     },
 
     async reviewPayment(paymentId, decision, rejectionReason = '') {
@@ -140,7 +188,7 @@ const BukarideDB = {
     },
 
     // ========================================================================
-    // 4. SAFETY & SOS INCIDENT REPORTING
+    // 5. SAFETY & SOS INCIDENT REPORTING
     // ========================================================================
 
     async reportIncident(rideId, severity, description) {
@@ -151,12 +199,11 @@ const BukarideDB = {
     },
 
     // ========================================================================
-    // 5. REAL-TIME WEBSOCKETS (LIVE RIDE & SOS UPDATES)
+    // 6. REAL-TIME WEBSOCKETS (LIVE RIDE & SOS UPDATES)
     // ========================================================================
 
     connectLiveUpdates(handlers = {}) {
         if (typeof io === 'undefined') {
-            console.warn('Socket.io client script not loaded in HTML.');
             return null;
         }
 
@@ -183,6 +230,5 @@ const BukarideDB = {
     }
 };
 
-// Expose globally as both DB (expected by app.js/pages.js) and BukarideDB
 window.BukarideDB = BukarideDB;
 window.DB = BukarideDB;
