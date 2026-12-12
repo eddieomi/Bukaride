@@ -283,21 +283,21 @@ Pages['passenger-dashboard_init'] = async function() {
 
   // Auto-refresh every 5 seconds while on the passenger dashboard for live driver movement
   pollInterval = setInterval(() => {
-    if (!document.getElementById('tab-home')) {
-      clearInterval(pollInterval);
-      return;
-    }
-    loadPassengerData();
-  }, 5000);
-
-  window.cancelActiveTrip = async function() {
-    if (!activeTripId) return;
+  window.doRequestRide = async function() {
+    const from = document.getElementById('rideFrom').value.trim();
+    const to = document.getElementById('rideTo').value.trim();
+    if (!from || !to) { App.toast('Please enter pickup and destination.', 'error'); return; }
+    const btn = document.getElementById('reqRideBtn');
+    if (btn) { btn.disabled = true; btn.textContent = 'Requesting...'; }
     try {
-      await DB.updateRideStatus(activeTripId, 'cancelled');
-      App.toast('Ride request cancelled.', 'info');
-      loadPassengerData();
+      await DB.createRideRequest({ from, to, town: document.getElementById('rideTown').value });
+      App.toast('Ride requested! Showing available drivers...', 'success');
+      document.getElementById('rideTo').value = '';
+      await loadPassengerData(); // Immediately switch from Request Form to the Live Driver Map
     } catch (e) {
-      App.toast(e.message || 'Could not cancel ride.', 'error');
+      App.toast(e.message || 'Could not request ride.', 'error');
+    } finally {
+      if (btn) { btn.disabled = false; btn.textContent = '🚕 Request Ride'; }
     }
   };
 
