@@ -11,7 +11,7 @@ const SOCKET_URL = API_BASE_URL.replace('/api', '');
 
 /**
  * Core HTTP helper that automatically sends HTTP-Only session cookies
- * and handles JSON parsing and API error responses.
+ * and handles JSON parsing, 401 session expiration, and API error responses.
  */
 async function apiRequest(endpoint, options = {}) {
     const isFormData = options.body instanceof FormData;
@@ -28,6 +28,16 @@ async function apiRequest(endpoint, options = {}) {
     try {
         const response = await fetch(`${API_BASE_URL}${endpoint}`, config);
         const data = await response.json().catch(() => ({}));
+
+        // If session cookie expired or is missing on a protected endpoint, reset cleanly to login
+        if (response.status === 401 && !endpoint.startsWith('/auth/')) {
+            sessionStorage.removeItem('bukaride_user');
+            if (window.App) {
+                window.App.currentUser = null;
+                window.App.navigate('login');
+            }
+            throw new Error('Session expired. Please sign in again.');
+        }
 
         if (!response.ok) {
             throw new Error(data.error || `Request failed with status ${response.status}`);
@@ -127,7 +137,7 @@ const BukarideDB = {
     },
 
     // ========================================================================
-    // 3. RIDE LIFECYCLE & DRIVER ONLINE STATUS
+    // 3. RIDE LIFECYCLE, ONLINE STATUS & LIVE GPS LOCATION
     // ========================================================================
 
     async getOnlineDrivers() {
