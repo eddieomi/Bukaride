@@ -58,8 +58,53 @@ async function apiRequest(endpoint, options = {}) {
  */
 const BukarideDB = {
     // ========================================================================
-    // 1. AUTHENTICATION & SESSION MANAGEMENT
+    // 1. AUTHENTICATION & SESSION MANAGEMENT (EMAIL, GOOGLE, FACEBOOK, WHATSAPP)
     // ========================================================================
+
+    async getAuthProviders() {
+        return apiRequest('/auth/providers', { method: 'GET' }).catch(() => ({
+            googleClientId: '',
+            facebookAppId: '',
+            whatsappEnabled: false
+        }));
+    },
+
+    async loginWithGoogle(credential, extra = {}) {
+        const data = await apiRequest('/auth/google', {
+            method: 'POST',
+            body: JSON.stringify({ credential, ...extra })
+        });
+        if (data.token) sessionStorage.setItem('bukaride_token', data.token);
+        if (data.user) sessionStorage.setItem('bukaride_user', JSON.stringify(data.user));
+        return data;
+    },
+
+    async loginWithFacebook(accessToken, extra = {}) {
+        const data = await apiRequest('/auth/facebook', {
+            method: 'POST',
+            body: JSON.stringify({ accessToken, ...extra })
+        });
+        if (data.token) sessionStorage.setItem('bukaride_token', data.token);
+        if (data.user) sessionStorage.setItem('bukaride_user', JSON.stringify(data.user));
+        return data;
+    },
+
+    async sendWhatsAppOtp(phone) {
+        return apiRequest('/auth/whatsapp/send-otp', {
+            method: 'POST',
+            body: JSON.stringify({ phone })
+        });
+    },
+
+    async verifyWhatsAppOtp(phone, code, extra = {}) {
+        const data = await apiRequest('/auth/whatsapp/verify-otp', {
+            method: 'POST',
+            body: JSON.stringify({ phone, code, ...extra })
+        });
+        if (data.token) sessionStorage.setItem('bukaride_token', data.token);
+        if (data.user) sessionStorage.setItem('bukaride_user', JSON.stringify(data.user));
+        return data;
+    },
 
     async register(userData) {
         const data = await apiRequest('/auth/register', {
