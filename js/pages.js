@@ -1003,16 +1003,90 @@ Pages['driver-dashboard'] = function(user) {
 Pages['driver-dashboard_init'] = async function() {
   let isOnline = Boolean(App.currentUser && App.currentUser.isOnline);
   let gpsWatchId = null;
+  let driverPollInterval = null;
+  let driverActiveMap = null;
+  let driverMapLayer = null;
+  let currentDriverCoords = null;
   updateToggleUI(isOnline);
+
+  async function renderDriverPassengerMap(mapContainerId, pickupLat, pickupLng, passengerName, pickupLabel, town) {
+    const L = await ensureLeafletLoaded();
+    const mapEl = document.getElementById(mapContainerId);
+    if (!mapEl) return;
+
+    const fallback = TOWN_COORDS[town] || TOWN_COORDS['Buka Town'];
+    const passCoords = (pickupLat && pickupLng)
+      ? [parseFloat(pickupLat), parseFloat(pickupLng)]
+      : fallback;
+
+    if (mapContainerId === 'driverActiveRideMap') {
+      if (!driverActiveMap) {
+        driverActiveMap = L.map(mapContainerId).setView(passCoords, 15);
+        L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+          attribution: '© OpenStreetMap'
+        }).addTo(driverActiveMap);
+        driverMapLayer = L.layerGroup().addTo(driverActiveMap);
+      }
+      setTimeout(() => driverActiveMap && driverActiveMap.invalidateSize(), 150);
+      driverMapLayer.clearLayers();
+
+      const passengerIcon = L.divIcon({
+        html: '<div style="font-size:24px;line-height:1;">📍</div>',
+        className: 'bkr-map-pin',
+        iconSize: [28, 28],
+        iconAnchor: [14, 26]
+      });
+      L.marker(passCoords, { icon: passengerIcon })
+        .addTo(driverMapLayer)
+        .bindPopup(`<strong>🧑 ${passengerName}</strong><br>Pickup: ${pickupLabel}`)
+        .openPopup();
+
+      if (currentDriverCoords) {
+        const taxiIcon = L.divIcon({
+          html: '<div style="font-size:24px;line-height:1;">🚕</div>',
+          className: 'bkr-taxi-pin',
+          iconSize: [28, 28],
+          iconAnchor: [14, 14]
+        });
+        L.marker(currentDriverCoords, { icon: taxiIcon })
+          .addTo(driverMapLayer)
+          .bindPopup('<strong>Your Taxi</strong>');
+        driverActiveMap.fitBounds([passCoords, currentDriverCoords], { padding: [40, 40], maxZoom: 16 });
+      } else {
+        driverActiveMap.setView(passCoords, 15);
+      }
+    } else {
+      // Mini preview map on incoming ride request cards
+      if (mapEl.dataset.initialized) return;
+      mapEl.dataset.initialized = 'true';
+      const miniMap = L.map(mapContainerId, { zoomControl: false }).setView(passCoords, 15);
+      L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+        attribution: '© OpenStreetMap'
+      }).addTo(miniMap);
+      const passengerIcon = L.divIcon({
+        html: '<div style="font-size:22px;line-height:1;">📍</div>',
+        className: 'bkr-map-pin',
+        iconSize: [26, 26],
+        iconAnchor: [13, 24]
+      });
+      L.marker(passCoords, { icon: passengerIcon })
+        .addTo(miniMap)
+        .bindPopup(`<strong>🧑 ${passengerName}</strong><br>${pickupLabel}`)
+        .openPopup();
+      setTimeout(() => miniMap.invalidateSize(), 150);
+    }
+  }
 
   function startDriverGpsTracking() {
     if (!navigator.geolocation || gpsWatchId !== null) return;
     gpsWatchId = navigator.geolocation.watchPosition(
       (pos) => {
+        currentDriverCoords = [pos.coords.latitude, pos.coords.longitude];
         DB.updateDriverLocation(pos.coords.latitude, pos.coords.longitude).catch(() => {});
       },
       () => {
         const fallback = TOWN_COORDS[App.currentUser.town] || TOWN_COORDS['Buka Town'];
+        currentDriverCoords = fallback;
         DB.updateDriverLocation(fallback[0], fallback[1]).catch(() => {});
       },
       { enableHighAccuracy: true, maximumAge: 5000, timeout: 10000 }
@@ -1031,6 +1105,40 @@ Pages['driver-dashboard_init'] = async function() {
   async function loadDriverRides() {
     try {
       const rides = await DB.getMyRides();
+
+      // Restore active ride card automatically if driver has an ongoing accepted ride
+      const activeRide = rides.slice().reverse().find(r => r.status === 'accepted');
+      const activeSection = document.getElementById('activeRideSection');
+      const activeCard = document.getElementById('activeRideCard');
+      const reqSection = document.getElementById('rideRequestsSection');
+
+      if (activeRide && activeSection && activeCard) {
+        if (reqSection) reqSection.style.display = 'none';
+        activeSection.style.display = 'block';
+        activeCard.innerHTML = `
+          <div class="active-ride-card">
+            <div style="display:flex;justify-content:space-between;align-items:center;">
+              <div class="arc-passenger">🧑 ${activeRide.passengerName || 'Passenger'}</div>
+              ${activeRide.passengerPhone ? `<a href="tel:${activeRide.passengerPhone}" class="btn btn-sm btn-outline" style="text-decoration:none;">📞 Call</a>` : ''}
+            </div>
+            <div class="rri-route" style="margin:0.75rem 0">
+              <span class="rri-from">📍 ${activeRide.from}</span>
+              <span class="rri-arrow">→</span>
+              <span class="rri-to">🎯 ${activeRide.to}</span>
+            </div>
+            <div id="driverActiveRideMap" style="height:230px;width:100%;border-radius:10px;border:1px solid var(--border);margin-bottom:0.85rem;z-index:1;"></div>
+            <button class="btn btn-primary btn-block" onclick="completeRide('${activeRide.id}')">Mark as Complete ✓</button>
+          </div>`;
+        await renderDriverPassengerMap(
+          'driverActiveRideMap',
+          activeRide.pickupLat,
+          activeRide.pickupLng,
+          activeRide.passengerName || 'Passenger',
+          activeRide.from,
+          activeRide.town
+        );
+      }
+
       const recentEl = document.getElementById('driverRecentRides');
       const fullEl = document.getElementById('driverFullRides');
       const html = rides.length ? rides.slice().reverse().map(r => `
@@ -1050,17 +1158,34 @@ Pages['driver-dashboard_init'] = async function() {
   }
   loadDriverRides();
 
+  // Auto-poll incoming requests and passenger pickup location every 5 seconds while online
+  driverPollInterval = setInterval(() => {
+    if (!document.getElementById('driverToggle')) {
+      clearInterval(driverPollInterval);
+      return;
+    }
+    if (isOnline) {
+      const reqSection = document.getElementById('rideRequestsSection');
+      if (reqSection && reqSection.style.display !== 'none') {
+        pollRequests();
+      }
+    }
+  }, 5000);
+
   function updateToggleUI(online) {
     const toggle = document.getElementById('driverToggle');
     const status = document.getElementById('driverStatus');
     const reqSection = document.getElementById('rideRequestsSection');
+    const activeSection = document.getElementById('activeRideSection');
     if (!toggle) return;
     toggle.classList.toggle('toggle-switch--on', online);
     if (status) {
       status.textContent = online ? 'Online' : 'Offline';
       status.style.color = online ? 'var(--green)' : 'var(--muted)';
     }
-    if (reqSection) reqSection.style.display = online ? 'block' : 'none';
+    if (reqSection && (!activeSection || activeSection.style.display === 'none')) {
+      reqSection.style.display = online ? 'block' : 'none';
+    }
     if (online) pollRequests();
   }
 
@@ -1108,34 +1233,53 @@ Pages['driver-dashboard_init'] = async function() {
               <span class="rri-arrow">→</span>
               <span class="rri-to">🎯 ${r.to}</span>
             </div>
+            <div id="reqMap_${r.id}" style="height:150px;width:100%;border-radius:8px;border:1px solid var(--border);margin:0.65rem 0;z-index:1;"></div>
             <div class="rri-actions">
-              <button class="btn btn-driver btn-sm" onclick="acceptReq('${r.id}','${(r.passengerName||'Passenger').replace(/'/g,"\\'")}','${r.from.replace(/'/g,"\\'")}','${r.to.replace(/'/g,"\\'")}')">Accept</button>
+              <button class="btn btn-driver btn-sm" onclick="acceptReq('${r.id}','${(r.passengerName||'Passenger').replace(/'/g,"\\'")}','${r.from.replace(/'/g,"\\'")}','${r.to.replace(/'/g,"\\'")}','${r.pickupLat || ''}','${r.pickupLng || ''}','${(r.town || '').replace(/'/g,"\\'")}','${(r.passengerPhone || '').replace(/'/g,"\\'")}')">Accept</button>
             </div>
           </div>`).join('');
+
+        for (const r of reqs) {
+          await renderDriverPassengerMap(
+            `reqMap_${r.id}`,
+            r.pickupLat,
+            r.pickupLng,
+            r.passengerName || 'Passenger',
+            r.from,
+            r.town
+          );
+        }
       }
     } catch (e) {
       console.error(e);
     }
   }
 
-  window.acceptReq = async function(reqId, name, from, to) {
+  window.acceptReq = async function(reqId, name, from, to, pickupLat, pickupLng, town, passengerPhone) {
     try {
       await DB.acceptRide(reqId);
       App.toast('Ride accepted!', 'success');
+      driverActiveMap = null;
       document.getElementById('rideRequestsSection').style.display = 'none';
       const activeSection = document.getElementById('activeRideSection');
       const activeCard = document.getElementById('activeRideCard');
       activeSection.style.display = 'block';
       activeCard.innerHTML = `
         <div class="active-ride-card">
-          <div class="arc-passenger">🧑 ${name}</div>
+          <div style="display:flex;justify-content:space-between;align-items:center;">
+            <div class="arc-passenger">🧑 ${name}</div>
+            ${passengerPhone ? `<a href="tel:${passengerPhone}" class="btn btn-sm btn-outline" style="text-decoration:none;">📞 Call</a>` : ''}
+          </div>
           <div class="rri-route" style="margin:0.75rem 0">
             <span class="rri-from">📍 ${from}</span>
             <span class="rri-arrow">→</span>
             <span class="rri-to">🎯 ${to}</span>
           </div>
+          <div id="driverActiveRideMap" style="height:230px;width:100%;border-radius:10px;border:1px solid var(--border);margin-bottom:0.85rem;z-index:1;"></div>
           <button class="btn btn-primary btn-block" onclick="completeRide('${reqId}')">Mark as Complete ✓</button>
         </div>`;
+
+      await renderDriverPassengerMap('driverActiveRideMap', pickupLat, pickupLng, name, from, town);
     } catch (e) {
       App.toast(e.message || 'Could not accept ride.', 'error');
     }
@@ -1144,6 +1288,7 @@ Pages['driver-dashboard_init'] = async function() {
   window.completeRide = async function(reqId) {
     try {
       await DB.updateRideStatus(reqId, 'completed');
+      driverActiveMap = null;
       document.getElementById('activeRideSection').style.display = 'none';
       document.getElementById('rideRequestsSection').style.display = 'block';
       App.toast('Ride completed! Great work.', 'success');
