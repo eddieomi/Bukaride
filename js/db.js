@@ -135,10 +135,17 @@ const BukarideDB = {
         return data.drivers || [];
     },
 
-    async setDriverOnline(isOnline) {
+    async setDriverOnline(isOnline, coords = {}) {
         return apiRequest('/drivers/online', {
             method: 'PATCH',
-            body: JSON.stringify({ isOnline })
+            body: JSON.stringify({ isOnline, ...coords })
+        });
+    },
+
+    async updateDriverLocation(lat, lng) {
+        return apiRequest('/drivers/location', {
+            method: 'PATCH',
+            body: JSON.stringify({ lat, lng })
         });
     },
 
