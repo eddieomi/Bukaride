@@ -434,9 +434,10 @@ Pages['passenger-dashboard'] = function(user) {
           <div class="ride-request-card" id="rideRequestFormCard">
             <h3>Request a Ride</h3>
             <div class="loc-fields">
-              <div class="loc-field">
+              <div class="loc-field" style="display:flex;align-items:center;gap:0.4rem;">
                 <span class="loc-dot loc-dot--green"></span>
-                <input type="text" id="rideFrom" placeholder="Your pickup location" value="${u.town || ''}" />
+                <input type="text" id="rideFrom" placeholder="Detecting your GPS location..." value="${u.town || ''}" style="flex:1;" />
+                <button type="button" id="detectGpsBtn" title="Use current GPS location" onclick="detectPassengerGps(true)" style="background:none;border:1px solid var(--border);border-radius:6px;padding:0.25rem 0.45rem;cursor:pointer;font-size:0.85rem;">🎯</button>
               </div>
               <div class="loc-separator"></div>
               <div class="loc-field">
@@ -444,7 +445,8 @@ Pages['passenger-dashboard'] = function(user) {
                 <input type="text" id="rideTo" placeholder="Where to?" />
               </div>
             </div>
-            <div class="form-group" style="margin-top:1rem">
+            <div id="gpsStatusHint" style="font-size:0.78rem;color:var(--muted);margin-top:0.45rem;">📡 Detecting exact GPS location...</div>
+            <div class="form-group" style="margin-top:0.85rem">
               <label>Town</label>
               <select id="rideTown">
                 <option ${(u.town||'').includes('Buka') ? 'selected' : ''}>Buka Town</option>
@@ -487,7 +489,7 @@ Pages['passenger-dashboard'] = function(user) {
             <div id="passengerLiveMap" style="height:260px;width:100%;border-radius:12px;border:1px solid var(--border);z-index:1;"></div>
 
             <button class="btn btn-outline btn-block" id="cancelTripBtn" style="margin-top:0.85rem;color:var(--coral);border-color:var(--coral)" onclick="cancelActiveTrip()">
-              Cancel Ride Request
+              Cancel Trip
             </button>
           </div>
 
@@ -544,6 +546,71 @@ Pages['passenger-dashboard_init'] = async function() {
   let driverMarkersLayer = null;
   let activeTripId = null;
   let pollInterval = null;
+  let detectedPickupCoords = null; // Stores { lat, lng } from passenger GPS
+
+  // Automatically pick up passenger's exact GPS location and reverse-geocode street/landmark
+  window.detectPassengerGps = function(manualTrigger = false) {
+    const hintEl = document.getElementById('gpsStatusHint');
+    const fromInput = document.getElementById('rideFrom');
+    const townSelect = document.getElementById('rideTown');
+
+    if (!navigator.geolocation) {
+      if (hintEl) hintEl.textContent = 'GPS not supported on this browser — enter pickup manually.';
+      return;
+    }
+
+    if (hintEl) hintEl.textContent = '📡 Acquiring exact GPS coordinates...';
+
+    navigator.geolocation.getCurrentPosition(
+      async (pos) => {
+        const lat = pos.coords.latitude;
+        const lng = pos.coords.longitude;
+        detectedPickupCoords = { lat, lng };
+
+        // Auto-select Buka Town or Arawa Town based on closest town center
+        const distBuka = Math.hypot(lat - TOWN_COORDS['Buka Town'][0], lng - TOWN_COORDS['Buka Town'][1]);
+        const distArawa = Math.hypot(lat - TOWN_COORDS['Arawa Town'][0], lng - TOWN_COORDS['Arawa Town'][1]);
+        const nearestTown = distArawa < distBuka ? 'Arawa Town' : 'Buka Town';
+        if (townSelect) townSelect.value = nearestTown;
+
+        // Reverse geocode coordinates into a readable local place/road name
+        let readablePlace = `${nearestTown} (${lat.toFixed(5)}, ${lng.toFixed(5)})`;
+        try {
+          const res = await fetch(`https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${lat}&lon=${lng}`);
+          if (res.ok) {
+            const geo = await res.json();
+            const addr = geo.address || {};
+            const placeName = addr.amenity || addr.building || addr.road || addr.suburb || addr.village || addr.town;
+            if (placeName) {
+              readablePlace = `${placeName}, ${nearestTown}`;
+            }
+          }
+        } catch (_) {
+          // Fallback to coordinate label if offline
+        }
+
+        if (fromInput && (!fromInput.dataset.userEdited || manualTrigger)) {
+          fromInput.value = readablePlace;
+        }
+        if (hintEl) {
+          hintEl.innerHTML = `<span style="color:var(--green)">✓ Exact GPS locked</span> (${lat.toFixed(5)}, ${lng.toFixed(5)})`;
+        }
+        if (manualTrigger) App.toast('Pickup updated to your exact GPS location!', 'success');
+      },
+      () => {
+        if (hintEl) hintEl.textContent = 'Location access blocked — using default town. Tap 🎯 to retry.';
+        if (manualTrigger) App.toast('Please allow location permission in your browser.', 'error');
+      },
+      { enableHighAccuracy: true, timeout: 10000, maximumAge: 15000 }
+    );
+  };
+
+  // Track if passenger manually types a custom pickup address so GPS doesn't overwrite it
+  const rideFromEl = document.getElementById('rideFrom');
+  if (rideFromEl) {
+    rideFromEl.addEventListener('input', () => { rideFromEl.dataset.userEdited = 'true'; });
+  }
+  detectPassengerGps(false);
 
   function getMarkerCoords(item, fallbackTown, index = 0) {
     if (item && item.lat && item.lng) {
@@ -562,10 +629,13 @@ Pages['passenger-dashboard_init'] = async function() {
     const mapEl = document.getElementById('passengerLiveMap');
     if (!mapEl) return;
 
-    const center = TOWN_COORDS[town] || TOWN_COORDS['Buka Town'];
+    const fallbackCenter = TOWN_COORDS[town] || TOWN_COORDS['Buka Town'];
+    const pickupCenter = (activeRide.pickupLat && activeRide.pickupLng)
+      ? [parseFloat(activeRide.pickupLat), parseFloat(activeRide.pickupLng)]
+      : (detectedPickupCoords ? [detectedPickupCoords.lat, detectedPickupCoords.lng] : fallbackCenter);
 
     if (!passengerMap) {
-      passengerMap = L.map('passengerLiveMap').setView(center, 15);
+      passengerMap = L.map('passengerLiveMap').setView(pickupCenter, 15);
       L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
         attribution: '© OpenStreetMap'
       }).addTo(passengerMap);
@@ -575,16 +645,16 @@ Pages['passenger-dashboard_init'] = async function() {
     setTimeout(() => passengerMap && passengerMap.invalidateSize(), 150);
     driverMarkersLayer.clearLayers();
 
-    // Passenger pickup pin
+    // Passenger exact GPS pickup pin
     const passengerIcon = L.divIcon({
       html: '<div style="font-size:22px;line-height:1;">📍</div>',
       className: 'bkr-map-pin',
       iconSize: [26, 26],
       iconAnchor: [13, 24]
     });
-    L.marker(center, { icon: passengerIcon })
+    L.marker(pickupCenter, { icon: passengerIcon })
       .addTo(driverMarkersLayer)
-      .bindPopup(`<strong>Pickup:</strong> ${activeRide.from}`);
+      .bindPopup(`<strong>Your Pickup:</strong> ${activeRide.from}`);
 
     const taxiIcon = L.divIcon({
       html: '<div style="font-size:24px;line-height:1;filter:drop-shadow(0 2px 3px rgba(0,0,0,0.35));">🚕</div>',
@@ -600,10 +670,10 @@ Pages['passenger-dashboard_init'] = async function() {
         .addTo(driverMarkersLayer)
         .bindPopup(`<strong>${activeRide.driverName || 'Your Driver'}</strong><br>${activeRide.driverVehicle || 'Taxi'}`)
         .openPopup();
-      passengerMap.setView(coords, 15);
+      passengerMap.fitBounds([pickupCenter, coords], { padding: [40, 40], maxZoom: 16 });
     } else {
       // Ride is 'requested': show ALL available online drivers nearby
-      const bounds = [center];
+      const bounds = [pickupCenter];
       onlineDrivers.forEach((drv, idx) => {
         const coords = getMarkerCoords(drv, drv.town || town, idx);
         bounds.push(coords);
@@ -614,7 +684,7 @@ Pages['passenger-dashboard_init'] = async function() {
       if (bounds.length > 1) {
         passengerMap.fitBounds(bounds, { padding: [35, 35], maxZoom: 16 });
       } else {
-        passengerMap.setView(center, 15);
+        passengerMap.setView(pickupCenter, 15);
       }
     }
   }
@@ -660,7 +730,10 @@ Pages['passenger-dashboard_init'] = async function() {
           if (callBtn && activeRide.driverPhone) {
             callBtn.href = `tel:${activeRide.driverPhone}`;
           }
-          if (cancelBtn) cancelBtn.style.display = 'none';
+          if (cancelBtn) {
+            cancelBtn.style.display = 'block';
+            if (!cancelBtn.dataset.confirming) cancelBtn.textContent = 'Cancel Trip';
+          }
         } else {
           document.getElementById('trackerHeaderTitle').textContent = '📡 Finding a Driver...';
           document.getElementById('trackerStatusBadge').style.background = 'var(--amber-light)';
@@ -670,7 +743,10 @@ Pages['passenger-dashboard_init'] = async function() {
               ? `Showing ${drivers.length} available driver${drivers.length > 1 ? 's' : ''} nearby. Waiting for acceptance...`
               : 'Waiting for a driver to come online and accept...';
           driverCard.style.display = 'none';
-          if (cancelBtn) cancelBtn.style.display = 'block';
+          if (cancelBtn) {
+            cancelBtn.style.display = 'block';
+            if (!cancelBtn.dataset.confirming) cancelBtn.textContent = 'Cancel Ride Request';
+          }
         }
 
         await renderLiveMap(activeRide.town || App.currentUser.town, activeRide, drivers);
@@ -722,12 +798,39 @@ Pages['passenger-dashboard_init'] = async function() {
 
   window.cancelActiveTrip = async function() {
     if (!activeTripId) return;
+    const btn = document.getElementById('cancelTripBtn');
+
+    // Two-tap inline confirmation to prevent accidental cancellation while driver is en route
+    if (btn && !btn.dataset.confirming) {
+      btn.dataset.confirming = 'true';
+      btn.textContent = '⚠️ Tap again to confirm cancellation';
+      btn.style.background = '#fee2e2';
+      setTimeout(() => {
+        if (btn && btn.dataset.confirming) {
+          delete btn.dataset.confirming;
+          btn.style.background = '';
+          btn.textContent = 'Cancel Trip';
+        }
+      }, 4000);
+      return;
+    }
+
     try {
+      if (btn) {
+        delete btn.dataset.confirming;
+        btn.disabled = true;
+        btn.textContent = 'Cancelling...';
+      }
       await DB.updateRideStatus(activeTripId, 'cancelled');
-      App.toast('Ride request cancelled.', 'info');
+      App.toast('Trip cancelled.', 'info');
       await loadPassengerData();
     } catch (e) {
-      App.toast(e.message || 'Could not cancel ride.', 'error');
+      App.toast(e.message || 'Could not cancel trip.', 'error');
+    } finally {
+      if (btn) {
+        btn.disabled = false;
+        btn.style.background = '';
+      }
     }
   };
 
@@ -746,7 +849,13 @@ Pages['passenger-dashboard_init'] = async function() {
     const btn = document.getElementById('reqRideBtn');
     if (btn) { btn.disabled = true; btn.textContent = 'Requesting...'; }
     try {
-      await DB.createRideRequest({ from, to, town: document.getElementById('rideTown').value });
+      await DB.createRideRequest({
+        from,
+        to,
+        town: document.getElementById('rideTown').value,
+        pickupLat: detectedPickupCoords ? detectedPickupCoords.lat : null,
+        pickupLng: detectedPickupCoords ? detectedPickupCoords.lng : null
+      });
       App.toast('Ride requested! Showing available drivers...', 'success');
       document.getElementById('rideTo').value = '';
       await loadPassengerData();
