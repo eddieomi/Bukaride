@@ -118,7 +118,41 @@ Pages['login'] = function() {
       <a href="#" data-nav="home" class="back-link">← Back</a>
       <div class="auth-logo">buka<span>ride</span></div>
       <h2 class="auth-title">Sign in</h2>
-      <p class="auth-sub">Welcome back. Enter your credentials below.</p>
+      <p class="auth-sub">One-tap sign in with Gmail, Facebook, WhatsApp, or email.</p>
+
+      <!-- ONE-TAP SOCIAL & WHATSAPP SIGN-IN BUTTONS -->
+      <div style="display:flex;flex-direction:column;gap:0.6rem;margin-bottom:1.1rem;">
+        <div id="googleBtnContainer" style="display:flex;justify-content:center;"></div>
+        <button type="button" class="btn btn-outline btn-block" id="googleFallbackBtn" onclick="triggerGoogleSignIn()" style="display:flex;align-items:center;justify-content:center;gap:0.5rem;border-color:#dadce0;color:#3c4043;background:#fff;">
+          <strong style="color:#4285F4;font-size:1.05rem;">G</strong> Continue with Gmail / Google
+        </button>
+        <button type="button" class="btn btn-block" onclick="triggerFacebookSignIn()" style="display:flex;align-items:center;justify-content:center;gap:0.5rem;background:#1877F2;color:#fff;border:none;">
+          <strong style="font-size:1.05rem;">f</strong> Continue with Facebook
+        </button>
+        <button type="button" class="btn btn-block" onclick="toggleWhatsAppLoginBox()" style="display:flex;align-items:center;justify-content:center;gap:0.5rem;background:#25D366;color:#fff;border:none;">
+          <span>💬</span> Continue with WhatsApp
+        </button>
+      </div>
+
+      <!-- WHATSAPP OTP PANEL (Expandable) -->
+      <div id="whatsappAuthBox" style="display:none;background:#f0fdf4;border:1px solid #bbf7d0;border-radius:10px;padding:0.9rem;margin-bottom:1.1rem;">
+        <div class="form-group" style="margin-bottom:0.6rem;">
+          <label style="font-size:0.8rem;">WhatsApp Phone Number</label>
+          <input type="tel" id="waPhoneInput" placeholder="+675 7XXX XXXX" />
+        </div>
+        <div id="waCodeGroup" style="display:none;margin-bottom:0.6rem;">
+          <label style="font-size:0.8rem;">6-Digit WhatsApp Code</label>
+          <input type="text" id="waCodeInput" maxlength="6" placeholder="123456" style="letter-spacing:0.25rem;font-weight:700;text-align:center;" />
+        </div>
+        <button type="button" class="btn btn-primary btn-sm btn-block" id="waActionBtn" onclick="handleWhatsAppAuth()">Send WhatsApp Code</button>
+      </div>
+
+      <div style="display:flex;align-items:center;gap:0.75rem;margin:1rem 0;color:var(--muted);font-size:0.8rem;">
+        <div style="flex:1;height:1px;background:var(--border);"></div>
+        <span>OR WITH EMAIL</span>
+        <div style="flex:1;height:1px;background:var(--border);"></div>
+      </div>
+
       <div class="form-group">
         <label>Email address</label>
         <input type="email" id="loginEmail" placeholder="you@example.com" />
@@ -128,13 +162,182 @@ Pages['login'] = function() {
         <input type="password" id="loginPassword" placeholder="••••••••" />
       </div>
       <div id="loginError" class="form-error" style="display:none"></div>
-      <button class="btn btn-primary btn-block" id="loginSubmitBtn" onclick="doLogin()">Sign in</button>
+      <button class="btn btn-primary btn-block" id="loginSubmitBtn" onclick="doLogin()">Sign in with Email</button>
       <p class="auth-footer">Don't have an account? <a href="#" data-nav="register-passenger">Sign up as Passenger</a> or <a href="#" data-nav="register-driver">as Driver</a></p>
     </div>
   </div>`;
 };
 
-Pages['login_init'] = function() {
+Pages['login_init'] = async function() {
+  let waStep = 'phone';
+  let normalizedWaPhone = '';
+  let authProviders = { googleClientId: '', facebookAppId: '', whatsappEnabled: false };
+
+  // Fetch configured Google Client ID & Facebook App ID from backend
+  authProviders = await DB.getAuthProviders();
+
+  // Initialize Google Identity Services if GOOGLE_CLIENT_ID is configured
+  if (authProviders.googleClientId) {
+    if (!document.getElementById('gsi-script')) {
+      const s = document.createElement('script');
+      s.id = 'gsi-script';
+      s.src = 'https://accounts.google.com/gsi/client';
+      s.async = true;
+      s.onload = initGoogleButton;
+      document.head.appendChild(s);
+    } else if (window.google) {
+      initGoogleButton();
+    }
+  }
+
+  function initGoogleButton() {
+    if (!window.google || !authProviders.googleClientId) return;
+    window.google.accounts.id.initialize({
+      client_id: authProviders.googleClientId,
+      callback: async (response) => {
+        const err = document.getElementById('loginError');
+        try {
+          const data = await DB.loginWithGoogle(response.credential);
+          App.currentUser = data.user;
+          if (data.isNewUser) {
+            await startNewSocialSubscription(data.user);
+          } else {
+            App.route();
+          }
+        } catch (e) {
+          if (err) { err.textContent = e.message || 'Google sign-in failed.'; err.style.display = 'block'; }
+        }
+      }
+    });
+    const container = document.getElementById('googleBtnContainer');
+    const fallbackBtn = document.getElementById('googleFallbackBtn');
+    if (container) {
+      window.google.accounts.id.renderButton(container, { theme: 'outline', size: 'large', width: 320 });
+      if (fallbackBtn) fallbackBtn.style.display = 'none';
+    }
+  }
+
+  // Initialize Facebook JS SDK if FACEBOOK_APP_ID is configured
+  if (authProviders.facebookAppId && !document.getElementById('fb-sdk-script')) {
+    window.fbAsyncInit = function() {
+      window.FB.init({
+        appId: authProviders.facebookAppId,
+        cookie: true,
+        xfbml: false,
+        version: 'v21.0'
+      });
+    };
+    const fbScript = document.createElement('script');
+    fbScript.id = 'fb-sdk-script';
+    fbScript.src = 'https://connect.facebook.net/en_US/sdk.js';
+    fbScript.async = true;
+    document.head.appendChild(fbScript);
+  }
+
+  // Helper: When a brand-new user signs up via Google/Facebook/WhatsApp, create their initial $5 subscription invoice
+  async function startNewSocialSubscription(user) {
+    try {
+      const payRes = await DB.createSubscriptionPayment({
+        refCode: App.genRef(user.role || 'passenger'),
+        plan: 'monthly',
+        amount: user.role === 'driver' ? 15 : 5,
+        role: user.role || 'passenger',
+        town: user.town || 'Buka Town'
+      });
+      App.navigate('payment', { user, payment: payRes.payment });
+    } catch (_) {
+      App.route();
+    }
+  }
+
+  window.triggerGoogleSignIn = function() {
+    if (!authProviders.googleClientId) {
+      App.toast('Add GOOGLE_CLIENT_ID in Render Environment Variables to activate Gmail login.', 'info');
+      return;
+    }
+    if (window.google) window.google.accounts.id.prompt();
+  };
+
+  window.triggerFacebookSignIn = function() {
+    if (!authProviders.facebookAppId || !window.FB) {
+      App.toast('Add FACEBOOK_APP_ID in Render Environment Variables to activate Facebook login.', 'info');
+      return;
+    }
+    window.FB.login(async (response) => {
+      const err = document.getElementById('loginError');
+      if (response.authResponse && response.authResponse.accessToken) {
+        try {
+          const data = await DB.loginWithFacebook(response.authResponse.accessToken);
+          App.currentUser = data.user;
+          if (data.isNewUser) {
+            await startNewSocialSubscription(data.user);
+          } else {
+            App.route();
+          }
+        } catch (e) {
+          if (err) { err.textContent = e.message || 'Facebook login failed.'; err.style.display = 'block'; }
+        }
+      }
+    }, { scope: 'public_profile,email' });
+  };
+
+  window.toggleWhatsAppLoginBox = function() {
+    const box = document.getElementById('whatsappAuthBox');
+    if (box) box.style.display = box.style.display === 'none' ? 'block' : 'none';
+  };
+
+  window.handleWhatsAppAuth = async function() {
+    const err = document.getElementById('loginError');
+    const btn = document.getElementById('waActionBtn');
+    err.style.display = 'none';
+
+    if (waStep === 'phone') {
+      const phone = document.getElementById('waPhoneInput').value.trim();
+      if (!phone) { err.textContent = 'Enter your WhatsApp phone number.'; err.style.display = 'block'; return; }
+      btn.disabled = true;
+      btn.textContent = 'Sending code...';
+      try {
+        const res = await DB.sendWhatsAppOtp(phone);
+        normalizedWaPhone = res.phone || phone;
+        waStep = 'code';
+        document.getElementById('waCodeGroup').style.display = 'block';
+        btn.textContent = 'Verify & Sign In';
+        if (res.devCode) {
+          App.toast(`Test Mode Code: ${res.devCode}`, 'info');
+          document.getElementById('waCodeInput').value = res.devCode;
+        } else {
+          App.toast(res.message || 'Code sent to WhatsApp!', 'success');
+        }
+      } catch (e) {
+        err.textContent = e.message || 'Could not send WhatsApp code.';
+        err.style.display = 'block';
+        btn.textContent = 'Send WhatsApp Code';
+      } finally {
+        btn.disabled = false;
+      }
+    } else {
+      const code = document.getElementById('waCodeInput').value.trim();
+      if (!code || code.length < 6) { err.textContent = 'Enter the 6-digit code.'; err.style.display = 'block'; return; }
+      btn.disabled = true;
+      btn.textContent = 'Verifying...';
+      try {
+        const data = await DB.verifyWhatsAppOtp(normalizedWaPhone, code);
+        App.currentUser = data.user;
+        if (data.isNewUser) {
+          await startNewSocialSubscription(data.user);
+        } else {
+          App.route();
+        }
+      } catch (e) {
+        err.textContent = e.message || 'Invalid code.';
+        err.style.display = 'block';
+        btn.textContent = 'Verify & Sign In';
+      } finally {
+        btn.disabled = false;
+      }
+    }
+  };
+
   window.doLogin = async function() {
     const email = document.getElementById('loginEmail').value.trim();
     const pw = document.getElementById('loginPassword').value;
@@ -147,7 +350,7 @@ Pages['login_init'] = function() {
     btn.textContent = 'Signing in...';
     const result = await App.login(email, pw);
     btn.disabled = false;
-    btn.textContent = 'Sign in';
+    btn.textContent = 'Sign in with Email';
 
     if (!result.ok) { err.textContent = result.error; err.style.display = 'block'; }
   };
