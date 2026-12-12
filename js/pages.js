@@ -1386,9 +1386,9 @@ Pages['admin'] = function(user) {
           <div class="table-wrap">
             <table class="data-table">
               <thead>
-                <tr><th>Role</th><th>Name</th><th>Phone</th><th>Town</th><th>Status</th><th>Expires</th></tr>
+                <tr><th>Role</th><th>Name</th><th>Phone</th><th>Town</th><th>Status</th><th>Expires</th><th>Actions</th></tr>
               </thead>
-              <tbody id="adminMembersBody"><tr><td colspan="6" style="text-align:center;color:var(--muted);padding:2rem">Loading...</td></tr></tbody>
+              <tbody id="adminMembersBody"><tr><td colspan="7" style="text-align:center;color:var(--muted);padding:2rem">Loading...</td></tr></tbody>
             </table>
           </div>
         </div>
@@ -1455,14 +1455,17 @@ Pages['admin_init'] = async function() {
         </tr>`).join('') || '<tr><td colspan="8" style="text-align:center;color:var(--muted);padding:2rem">No pending payments</td></tr>';
 
       document.getElementById('adminMembersBody').innerHTML = users.map(u => `
-        <tr>
+        <tr id="urow_${u.id}">
           <td><span class="role-badge role-badge--${u.role}">${u.role}</span></td>
           <td><strong>${u.name}</strong></td>
           <td>${u.phone}</td>
           <td>${u.town || '—'}</td>
           <td><span class="status-dot ${u.subscriptionStatus === 'active' ? 'status-dot--active' : 'status-dot--pending'}">${u.subscriptionStatus || 'pending'}</span></td>
           <td>${App.formatDate(u.subscriptionExpiry)}</td>
-        </tr>`).join('') || '<tr><td colspan="6" style="text-align:center;color:var(--muted);padding:2rem">No members yet</td></tr>';
+          <td>
+            <button class="btn btn-xs btn-reject" id="delBtn_${u.id}" onclick="adminRemoveUser('${u.id}', '${(u.name || 'this member').replace(/'/g, "\\'")}')">Remove</button>
+          </td>
+        </tr>`).join('') || '<tr><td colspan="7" style="text-align:center;color:var(--muted);padding:2rem">No members yet</td></tr>';
 
       document.getElementById('adminRidesBody').innerHTML = rides.map(r => `
         <tr>
@@ -1498,6 +1501,42 @@ Pages['admin_init'] = async function() {
       loadAdminData();
     } catch (e) {
       App.toast(e.message || 'Rejection failed.', 'error');
+    }
+  };
+
+  window.adminRemoveUser = async function(userId, userName) {
+    const btn = document.getElementById('delBtn_' + userId);
+    if (btn && !btn.dataset.confirming) {
+      btn.dataset.confirming = 'true';
+      btn.textContent = 'Confirm?';
+      setTimeout(() => {
+        if (btn && btn.dataset.confirming) {
+          delete btn.dataset.confirming;
+          btn.textContent = 'Remove';
+        }
+      }, 4000);
+      return;
+    }
+
+    try {
+      if (btn) {
+        delete btn.dataset.confirming;
+        btn.disabled = true;
+        btn.textContent = 'Removing...';
+      }
+      await DB.deleteUser(userId);
+      const row = document.getElementById('urow_' + userId);
+      if (row) {
+        row.innerHTML = `<td colspan="7" style="text-align:center;color:var(--coral);padding:1rem">✗ Removed ${userName}</td>`;
+      }
+      App.toast(`${userName} has been removed.`, 'info');
+      loadAdminData();
+    } catch (e) {
+      App.toast(e.message || 'Could not remove member.', 'error');
+      if (btn) {
+        btn.disabled = false;
+        btn.textContent = 'Remove';
+      }
     }
   };
 };
