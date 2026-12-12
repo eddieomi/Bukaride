@@ -15,12 +15,14 @@ const SOCKET_URL = API_BASE_URL.replace('/api', '');
  */
 async function apiRequest(endpoint, options = {}) {
     const isFormData = options.body instanceof FormData;
+    const token = sessionStorage.getItem('bukaride_token');
 
     const config = {
         ...options,
         credentials: 'include', // Sends/receives secure HTTP-only cookies across domains
         headers: {
             ...(isFormData ? {} : { 'Content-Type': 'application/json' }),
+            ...(token ? { 'Authorization': `Bearer ${token}` } : {}),
             ...(options.headers || {})
         }
     };
@@ -32,6 +34,7 @@ async function apiRequest(endpoint, options = {}) {
         // If session cookie expired or is missing on a protected endpoint, reset cleanly to login
         if (response.status === 401 && !endpoint.startsWith('/auth/')) {
             sessionStorage.removeItem('bukaride_user');
+            sessionStorage.removeItem('bukaride_token');
             if (window.App) {
                 window.App.currentUser = null;
                 window.App.navigate('login');
@@ -63,6 +66,9 @@ const BukarideDB = {
             method: 'POST',
             body: JSON.stringify(userData)
         });
+        if (data.token) {
+            sessionStorage.setItem('bukaride_token', data.token);
+        }
         if (data.user) {
             sessionStorage.setItem('bukaride_user', JSON.stringify(data.user));
         }
@@ -74,6 +80,9 @@ const BukarideDB = {
             method: 'POST',
             body: JSON.stringify({ email, password })
         });
+        if (data.token) {
+            sessionStorage.setItem('bukaride_token', data.token);
+        }
         if (data.user) {
             sessionStorage.setItem('bukaride_user', JSON.stringify(data.user));
         }
@@ -82,6 +91,7 @@ const BukarideDB = {
 
     async logout() {
         sessionStorage.removeItem('bukaride_user');
+        sessionStorage.removeItem('bukaride_token');
         return apiRequest('/auth/logout', { method: 'POST' }).catch(() => {});
     },
 
@@ -94,6 +104,7 @@ const BukarideDB = {
             }
         } catch {
             sessionStorage.removeItem('bukaride_user');
+            sessionStorage.removeItem('bukaride_token');
         }
         return null;
     },
@@ -201,6 +212,12 @@ const BukarideDB = {
         return apiRequest(`/admin/payments/${encodeURIComponent(paymentId)}/review`, {
             method: 'PATCH',
             body: JSON.stringify({ decision, rejectionReason })
+        });
+    },
+
+    async deleteUser(userId) {
+        return apiRequest(`/admin/users/${encodeURIComponent(userId)}`, {
+            method: 'DELETE'
         });
     },
 
