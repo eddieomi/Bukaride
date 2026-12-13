@@ -1342,11 +1342,13 @@ Pages['passenger-dashboard_init'] = async function() {
     const wrapEl = document.getElementById('passengerMapWrap');
     if (!mapEl) return;
 
-    // Expand map automatically once a driver accepts the ride
-    if (activeRide.status === 'accepted' && wrapEl && !wrapEl.classList.contains('bkr-map-fullscreen')) {
+    const isOngoingTrip = activeRide.status === 'accepted' || activeRide.status === 'in_progress';
+
+    // Expand map automatically once a driver accepts or starts the trip
+    if (isOngoingTrip && wrapEl && !wrapEl.classList.contains('bkr-map-fullscreen')) {
       mapEl.style.height = '56vh';
       mapEl.style.minHeight = '380px';
-    } else if (activeRide.status !== 'accepted' && wrapEl && !wrapEl.classList.contains('bkr-map-fullscreen')) {
+    } else if (!isOngoingTrip && wrapEl && !wrapEl.classList.contains('bkr-map-fullscreen')) {
       mapEl.style.height = '260px';
       mapEl.style.minHeight = '';
     }
@@ -1367,18 +1369,11 @@ Pages['passenger-dashboard_init'] = async function() {
     setTimeout(() => passengerMap && passengerMap.invalidateSize(), 150);
     driverMarkersLayer.clearLayers();
 
-    const passengerIcon = L.divIcon({
-      html: '<div style="font-size:24px;line-height:1;">📍</div>',
-      className: 'bkr-map-pin',
-      iconSize: [28, 28],
-      iconAnchor: [14, 26]
-    });
-    L.marker(pickupCenter, { icon: passengerIcon })
-      .addTo(driverMarkersLayer)
-      .bindPopup(`<strong>Your Location:</strong> ${activeRide.from}`);
+    const destCenter = (activeRide.dropoffLat && activeRide.dropoffLng)
+      ? [parseFloat(activeRide.dropoffLat), parseFloat(activeRide.dropoffLng)]
+      : null;
 
-    if (activeRide.dropoffLat && activeRide.dropoffLng) {
-      const destCenter = [parseFloat(activeRide.dropoffLat), parseFloat(activeRide.dropoffLng)];
+    if (destCenter) {
       const destIcon = L.divIcon({
         html: '<div style="font-size:24px;line-height:1;">🎯</div>',
         className: 'bkr-dest-pin',
@@ -1397,7 +1392,44 @@ Pages['passenger-dashboard_init'] = async function() {
       iconAnchor: [15, 15]
     });
 
-    if (activeRide.status === 'accepted') {
+    if (activeRide.status === 'in_progress') {
+      const coords = getMarkerCoords(activeRide, town, 0);
+      const targetCenter = destCenter || pickupCenter;
+      const distMeters = destCenter ? calcDistanceMeters(coords, destCenter) : null;
+      const distText = formatDistanceLabel(distMeters);
+
+      const subEl = document.getElementById('trackerSubtitle');
+      if (subEl) {
+        subEl.innerHTML = `En route to <strong>${activeRide.to}</strong>${distText ? ` · <strong style="color:var(--green)">${distText}</strong>` : ''}`;
+      }
+
+      L.marker(coords, { icon: taxiIcon })
+        .addTo(driverMarkersLayer)
+        .bindPopup(`<strong>🚕 ${activeRide.driverName || 'Your Driver'}</strong><br>Heading to ${activeRide.to}${distText ? `<br><em>${distText}</em>` : ''}`);
+
+      if (destCenter) {
+        L.polyline([coords, destCenter], {
+          color: '#0f766e',
+          weight: 5,
+          opacity: 0.9
+        }).addTo(driverMarkersLayer);
+      }
+
+      if (hasFittedAcceptedBounds !== 'in_progress') {
+        passengerMap.fitBounds([coords, targetCenter], { padding: [45, 45], maxZoom: 16 });
+        hasFittedAcceptedBounds = 'in_progress';
+      }
+    } else if (activeRide.status === 'accepted') {
+      const passengerIcon = L.divIcon({
+        html: '<div style="font-size:24px;line-height:1;">📍</div>',
+        className: 'bkr-map-pin',
+        iconSize: [28, 28],
+        iconAnchor: [14, 26]
+      });
+      L.marker(pickupCenter, { icon: passengerIcon })
+        .addTo(driverMarkersLayer)
+        .bindPopup(`<strong>Your Location:</strong> ${activeRide.from}`);
+
       const coords = getMarkerCoords(activeRide, town, 0);
       const distMeters = calcDistanceMeters(pickupCenter, coords);
       const distText = formatDistanceLabel(distMeters);
@@ -1419,12 +1451,22 @@ Pages['passenger-dashboard_init'] = async function() {
         opacity: 0.85
       }).addTo(driverMarkersLayer);
 
-      if (!hasFittedAcceptedBounds) {
+      if (hasFittedAcceptedBounds !== 'accepted') {
         passengerMap.fitBounds([pickupCenter, coords], { padding: [45, 45], maxZoom: 16 });
-        hasFittedAcceptedBounds = true;
+        hasFittedAcceptedBounds = 'accepted';
       }
     } else {
       hasFittedAcceptedBounds = false;
+      const passengerIcon = L.divIcon({
+        html: '<div style="font-size:24px;line-height:1;">📍</div>',
+        className: 'bkr-map-pin',
+        iconSize: [28, 28],
+        iconAnchor: [14, 26]
+      });
+      L.marker(pickupCenter, { icon: passengerIcon })
+        .addTo(driverMarkersLayer)
+        .bindPopup(`<strong>Your Location:</strong> ${activeRide.from}`);
+
       const bounds = [pickupCenter];
       onlineDrivers.forEach((drv, idx) => {
         const coords = getMarkerCoords(drv, drv.town || town, idx);
@@ -1454,7 +1496,7 @@ Pages['passenger-dashboard_init'] = async function() {
       }
 
       const activeRide = [...rides].reverse().find(r =>
-        r.status === 'requested' || r.status === 'fare_offered' || r.status === 'accepted'
+        r.status === 'requested' || r.status === 'fare_offered' || r.status === 'accepted' || r.status === 'in_progress'
       );
       const formCard = document.getElementById('requestRideCard');
       const trackerCard = document.getElementById('liveTripTrackerCard');
@@ -1466,19 +1508,29 @@ Pages['passenger-dashboard_init'] = async function() {
 
         document.getElementById('trackerRouteLabel').textContent = `${activeRide.from} → ${activeRide.to}`;
         const badge = document.getElementById('trackerStatusBadge');
-        badge.textContent = activeRide.status === 'fare_offered' ? 'fare quote' : activeRide.status;
+        badge.textContent = activeRide.status === 'fare_offered'
+          ? 'fare quote'
+          : (activeRide.status === 'in_progress' ? 'on trip' : activeRide.status);
 
         const driverCard = document.getElementById('assignedDriverBanner');
         const offerCard = document.getElementById('fareOfferBanner');
         const cancelBtn = document.getElementById('cancelTripBtn');
 
-        if (activeRide.status === 'accepted') {
+        if (activeRide.status === 'accepted' || activeRide.status === 'in_progress') {
           startPassengerLiveStream(activeRide.id);
-          document.getElementById('trackerHeaderTitle').textContent = '🚕 Trip Confirmed — Driver En Route';
+          document.getElementById('trackerHeaderTitle').textContent = activeRide.status === 'in_progress'
+            ? '🛣️ En Route to Destination'
+            : '🚕 Trip Confirmed — Driver En Route';
           badge.style.background = '#d1fae5';
           badge.style.color = '#065f46';
           if (offerCard) offerCard.style.display = 'none';
           driverCard.style.display = 'block';
+          const bannerTitle = driverCard.querySelector('div > div > div');
+          if (bannerTitle) {
+            bannerTitle.textContent = activeRide.status === 'in_progress'
+              ? 'On Trip to Destination'
+              : 'Your Driver Is On The Way';
+          }
           document.getElementById('assignedDriverName').textContent = activeRide.driverName || 'Assigned Driver';
           document.getElementById('assignedDriverVehicle').textContent =
             `${activeRide.driverVehicle || 'Taxi'}${activeRide.driverMake ? ' · ' + activeRide.driverMake : ''}`;
@@ -1492,7 +1544,7 @@ Pages['passenger-dashboard_init'] = async function() {
             callBtn.href = `tel:${activeRide.driverPhone}`;
           }
           if (cancelBtn) {
-            cancelBtn.style.display = 'block';
+            cancelBtn.style.display = activeRide.status === 'in_progress' ? 'none' : 'block';
             if (!cancelBtn.dataset.confirming) cancelBtn.textContent = 'Cancel Trip';
           }
         } else if (activeRide.status === 'fare_offered') {
@@ -1743,62 +1795,7 @@ Pages['driver-dashboard'] = function(user) {
           <div class="dash-header">
             <div>
               <h2>Ready to drive, ${user.name.split(' ')[0]}? 🚕</h2>
-              <p class="online-count">Vehicle: ${user.vehicle || 'N/A'} · ${user.make || ''}</p>
-            </div>
-          </div>
-
-          <div class="online-toggle-card">
-            <div>
-              <div class="otc-label">Driver status</div>
-              <div class="otc-status" id="driverStatusText">Offline</div>
-            </div>
-            <button class="toggle-switch" id="driverToggle" onclick="toggleDriverOnline()">
-              <span class="toggle-knob"></span>
-            </button>
-          </div>
-
-          <div id="rideRequestsSection" style="display:none">
-            <div class="section-label">INCOMING RIDE REQUESTS</div>
-            <div id="rideRequestsList"><p class="empty-msg">Checking for requests...</p></div>
-          </div>
-
-          <div id="activeRideSection" style="display:none">
-            <div class="section-label">ACTIVE RIDE</div>
-            <div id="activeRideCard"></div>
-          </div>
-        </div>
-
-        <div id="dtab-trips" style="display:none">
-          <h2>Completed Trips</h2>
-          <div id="driverTripsList" style="margin-top:1rem"><p class="empty-msg">Loading trips...</p></div>
-        </div>
-
-        <div id="dtab-profile" style="display:none">
-          <h2>Driver Profile</h2>
-          <div class="profile-card">
-            <div class="pc-row"><span>Full Name</span><strong>${user.name}</strong></div>
-            <div class="pc-row"><span>Phone</span><strong>${user.phone}</strong></div>
-            <div class="pc-row"><span>Vehicle</span><strong>${user.vehicle || 'N/A'} · ${user.make || ''}</strong></div>
-            <div class="pc-row"><span>Town</span><strong>${user.town || 'Buka Town'}</strong></div>
-            <div class="pc-row"><span>Subscription</span><strong class="accent">Active · ${(user.subscriptionPlan || 'monthly').toUpperCase()}</strong></div>
-            <div class="pc-row"><span>Expires</span><strong>${App.formatDate(user.subscriptionExpiry)} (${days} days left)</strong></div>
-          </div>
-        </div>
-      </main>
-    </div>`;
-};
-
-Pages['driver-dashboard_init'] = async function() {
-  let isOnline = Boolean(App.currentUser && App.currentUser.isOnline);
-  let gpsWatchId = null;
-  let driverPollInterval = null;
-  let driverActiveMap = null;
-  let driverMapLayer = null;
-  let currentDriverCoords = null;
-  let hasFittedDriverBounds = false;
-  updateToggleUI(isOnline);
-
-  async function renderDriverPassengerMap(mapContainerId, pickupLat, pickupLng, passengerName, pickupLabel, town, dropoffLat = null, dropoffLng = null, dropoffLabel = '') {
+  async function renderDriverPassengerMap(mapContainerId, pickupLat, pickupLng, passengerName, pickupLabel, town, dropoffLat = null, dropoffLng = null, dropoffLabel = '', rideStatus = 'accepted') {
     const L = await ensureLeafletLoaded();
     const mapEl = document.getElementById(mapContainerId);
     if (!mapEl) return;
@@ -1807,6 +1804,10 @@ Pages['driver-dashboard_init'] = async function() {
     const passCoords = (pickupLat && pickupLng)
       ? [parseFloat(pickupLat), parseFloat(pickupLng)]
       : fallback;
+
+    const destCoords = (dropoffLat && dropoffLng)
+      ? [parseFloat(dropoffLat), parseFloat(dropoffLng)]
+      : null;
 
     if (mapContainerId === 'driverActiveRideMap') {
       if (!driverActiveMap) {
@@ -1817,9 +1818,61 @@ Pages['driver-dashboard_init'] = async function() {
       setTimeout(() => driverActiveMap && driverActiveMap.invalidateSize(), 150);
       driverMapLayer.clearLayers();
 
+      const distBadge = document.getElementById('driverPassengerDistance');
+
+      if (rideStatus === 'in_progress') {
+        const startCoords = currentDriverCoords || passCoords;
+        const distMeters = destCoords ? calcDistanceMeters(startCoords, destCoords) : null;
+        const distText = formatDistanceLabel(distMeters);
+        if (distBadge) {
+          distBadge.textContent = destCoords
+            ? `🎯 Destination: ${dropoffLabel}${distText ? ' · ' + distText : ''}`
+            : `🎯 Heading to destination: ${dropoffLabel}`;
+        }
+
+        const taxiIcon = L.divIcon({
+          html: '<div style="font-size:26px;line-height:1;">🚕</div>',
+          className: 'bkr-taxi-pin',
+          iconSize: [30, 30],
+          iconAnchor: [15, 15]
+        });
+        L.marker(startCoords, { icon: taxiIcon })
+          .addTo(driverMapLayer)
+          .bindPopup(`<strong>🚕 Your Taxi (with ${passengerName})</strong>`);
+
+        if (destCoords) {
+          const destIcon = L.divIcon({
+            html: '<div style="font-size:28px;line-height:1;filter:drop-shadow(0 2px 4px rgba(0,0,0,0.45));">🎯</div>',
+            className: 'bkr-dest-pin',
+            iconSize: [32, 32],
+            iconAnchor: [16, 28]
+          });
+          const destMarker = L.marker(destCoords, { icon: destIcon })
+            .addTo(driverMapLayer)
+            .bindPopup(`<strong>🎯 Destination:</strong><br>${dropoffLabel || 'Drop-off'}${distText ? `<br><em>${distText}</em>` : ''}`);
+
+          L.polyline([startCoords, destCoords], {
+            color: '#0f766e',
+            weight: 5,
+            opacity: 0.9
+          }).addTo(driverMapLayer);
+
+          if (hasFittedDriverBounds !== 'in_progress') {
+            destMarker.openPopup();
+            setTimeout(() => {
+              if (destMarker && driverActiveMap) destMarker.closePopup();
+            }, 3500);
+            driverActiveMap.fitBounds([startCoords, destCoords], { padding: [45, 45], maxZoom: 16 });
+            hasFittedDriverBounds = 'in_progress';
+          }
+        } else {
+          driverActiveMap.setView(startCoords, 16);
+        }
+        return;
+      }
+
       const distMeters = currentDriverCoords ? calcDistanceMeters(currentDriverCoords, passCoords) : null;
       const distText = formatDistanceLabel(distMeters);
-      const distBadge = document.getElementById('driverPassengerDistance');
       if (distBadge) {
         distBadge.textContent = distText ? `📍 Passenger is ${distText}` : '📍 Tracking passenger live location';
       }
@@ -1834,15 +1887,14 @@ Pages['driver-dashboard_init'] = async function() {
         .addTo(driverMapLayer)
         .bindPopup(`<strong>🧑 ${passengerName}</strong><br>Pickup: ${pickupLabel}${distText ? `<br><em>${distText}</em>` : ''}`);
 
-      if (!hasFittedDriverBounds) {
+      if (hasFittedDriverBounds !== 'accepted') {
         passengerMarker.openPopup();
         setTimeout(() => {
           if (passengerMarker && driverActiveMap) passengerMarker.closePopup();
         }, 3500);
       }
 
-      if (dropoffLat && dropoffLng) {
-        const destCoords = [parseFloat(dropoffLat), parseFloat(dropoffLng)];
+      if (destCoords) {
         const destIcon = L.divIcon({
           html: '<div style="font-size:24px;line-height:1;">🎯</div>',
           className: 'bkr-dest-pin',
@@ -1872,9 +1924,9 @@ Pages['driver-dashboard_init'] = async function() {
           opacity: 0.85
         }).addTo(driverMapLayer);
 
-        if (!hasFittedDriverBounds) {
+        if (hasFittedDriverBounds !== 'accepted') {
           driverActiveMap.fitBounds([passCoords, currentDriverCoords], { padding: [45, 45], maxZoom: 16 });
-          hasFittedDriverBounds = true;
+          hasFittedDriverBounds = 'accepted';
         }
       } else {
         driverActiveMap.setView(passCoords, 15);
@@ -1929,22 +1981,7 @@ Pages['driver-dashboard_init'] = async function() {
     if (gpsWatchId !== null && navigator.geolocation) {
       navigator.geolocation.clearWatch(gpsWatchId);
       gpsWatchId = null;
-    }
-  }
-
-  if (isOnline) startGpsBroadcast();
-
-  async function loadDriverRides() {
-    try {
-      const rides = await DB.getMyRides();
-      const tripsEl = document.getElementById('driverTripsList');
-      if (tripsEl) {
-        tripsEl.innerHTML = rides.length
-          ? [...rides].reverse().map(r => renderRideItem(r)).join('')
-          : '<p class="empty-msg">No trips completed yet.</p>';
-      }
-
-      const activeRide = [...rides].reverse().find(r => r.status === 'accepted');
+      const activeRide = [...rides].reverse().find(r => r.status === 'accepted' || r.status === 'in_progress');
       const activeSection = document.getElementById('activeRideSection');
       const activeCard = document.getElementById('activeRideCard');
       const reqSection = document.getElementById('rideRequestsSection');
@@ -1952,6 +1989,8 @@ Pages['driver-dashboard_init'] = async function() {
       if (activeRide && activeSection && activeCard) {
         if (reqSection) reqSection.style.display = 'none';
         activeSection.style.display = 'block';
+
+        const isPickedUp = activeRide.status === 'in_progress';
 
         if (!document.getElementById('driverActiveRideMap')) {
           const agreedFare = parseFloat(activeRide.fareAmount);
@@ -1976,8 +2015,20 @@ Pages['driver-dashboard_init'] = async function() {
                 </button>
                 <div id="driverActiveRideMap" style="height:56vh;min-height:380px;width:100%;border-radius:12px;border:1px solid var(--border);z-index:1;"></div>
               </div>
-              <button class="btn btn-primary btn-block" onclick="completeRide('${activeRide.id}')">Mark as Complete ✓</button>
+              <button id="driverTripActionBtn" class="btn btn-primary btn-block"
+                style="${isPickedUp ? '' : 'background:#0284c7;border-color:#0284c7;'}"
+                onclick="${isPickedUp ? `completeRide('${activeRide.id}')` : `markPassengerPickedUp('${activeRide.id}')`}">
+                ${isPickedUp ? '✓ Complete Trip' : '🧑 Passenger Picked Up'}
+              </button>
             </div>`;
+        } else {
+          const actionBtn = document.getElementById('driverTripActionBtn');
+          if (actionBtn) {
+            actionBtn.textContent = isPickedUp ? '✓ Complete Trip' : '🧑 Passenger Picked Up';
+            actionBtn.style.background = isPickedUp ? '' : '#0284c7';
+            actionBtn.style.borderColor = isPickedUp ? '' : '#0284c7';
+            actionBtn.setAttribute('onclick', isPickedUp ? `completeRide('${activeRide.id}')` : `markPassengerPickedUp('${activeRide.id}')`);
+          }
         }
 
         await renderDriverPassengerMap(
@@ -1989,7 +2040,8 @@ Pages['driver-dashboard_init'] = async function() {
           activeRide.town,
           activeRide.dropoffLat,
           activeRide.dropoffLng,
-          activeRide.to
+          activeRide.to,
+          activeRide.status
         );
       } else if (activeSection && activeSection.style.display !== 'none') {
         activeSection.style.display = 'none';
@@ -2137,21 +2189,21 @@ Pages['driver-dashboard_init'] = async function() {
       return;
     }
 
+  window.markPassengerPickedUp = async function(reqId) {
+    const btn = document.getElementById('driverTripActionBtn');
     if (btn) {
       btn.disabled = true;
-      btn.textContent = 'Sending...';
+      btn.textContent = 'Updating...';
     }
-
     try {
-      await DB.offerRideFare(reqId, fare);
-      App.toast(`Fare quote of PGK ${fare.toFixed(2)} sent to passenger!`, 'success');
-      await pollRequests();
+      await DB.updateRideStatus(reqId, 'in_progress');
+      hasFittedDriverBounds = false;
+      App.toast('Passenger picked up! Navigating to destination.', 'success');
+      await loadDriverRides();
     } catch (e) {
-      App.toast(e.message || 'Could not send fare quote.', 'error');
-      if (btn) {
-        btn.disabled = false;
-        btn.textContent = 'Send Fare Quote →';
-      }
+      App.toast(e.message || 'Failed to update pickup status.', 'error');
+    } finally {
+      if (btn) btn.disabled = false;
     }
   };
 
