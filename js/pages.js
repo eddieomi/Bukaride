@@ -1661,10 +1661,16 @@ Pages['driver-dashboard_init'] = async function() {
         iconSize: [30, 30],
         iconAnchor: [15, 26]
       });
-      L.marker(passCoords, { icon: passengerIcon })
+      const passengerMarker = L.marker(passCoords, { icon: passengerIcon })
         .addTo(driverMapLayer)
-        .bindPopup(`<strong>🧑 ${passengerName}</strong><br>Pickup: ${pickupLabel}${distText ? `<br><em>${distText}</em>` : ''}`)
-        .openPopup();
+        .bindPopup(`<strong>🧑 ${passengerName}</strong><br>Pickup: ${pickupLabel}${distText ? `<br><em>${distText}</em>` : ''}`);
+
+      if (!hasFittedDriverBounds) {
+        passengerMarker.openPopup();
+        setTimeout(() => {
+          if (passengerMarker && driverActiveMap) passengerMarker.closePopup();
+        }, 3500);
+      }
 
       if (currentDriverCoords) {
         const taxiIcon = L.divIcon({
