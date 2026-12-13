@@ -10,7 +10,7 @@ const API_BASE_URL = window.location.hostname === 'localhost' || window.location
 const SOCKET_URL = API_BASE_URL.replace('/api', '');
 
 /**
- * Core HTTP helper that automatically sends HTTP-Only session cookies
+ * Core HTTP helper that automatically sends HTTP-Only session cookies & Bearer token
  * and handles JSON parsing, 401 session expiration, and API error responses.
  */
 async function apiRequest(endpoint, options = {}) {
@@ -19,7 +19,7 @@ async function apiRequest(endpoint, options = {}) {
 
     const config = {
         ...options,
-        credentials: 'include', // Sends/receives secure HTTP-only cookies across domains
+        credentials: 'include',
         headers: {
             ...(isFormData ? {} : { 'Content-Type': 'application/json' }),
             ...(token ? { 'Authorization': `Bearer ${token}` } : {}),
@@ -31,7 +31,6 @@ async function apiRequest(endpoint, options = {}) {
         const response = await fetch(`${API_BASE_URL}${endpoint}`, config);
         const data = await response.json().catch(() => ({}));
 
-        // If session cookie expired or is missing on a protected endpoint, reset cleanly to login
         if (response.status === 401 && !endpoint.startsWith('/auth/')) {
             sessionStorage.removeItem('bukaride_user');
             sessionStorage.removeItem('bukaride_token');
@@ -193,7 +192,7 @@ const BukarideDB = {
     },
 
     // ========================================================================
-    // 3. RIDE LIFECYCLE, ONLINE STATUS & LIVE GPS LOCATION
+    // 3. RIDE LIFECYCLE, ONLINE STATUS & LIVE TWO-WAY GPS LOCATION
     // ========================================================================
 
     async getOnlineDrivers() {
@@ -210,6 +209,13 @@ const BukarideDB = {
 
     async updateDriverLocation(lat, lng) {
         return apiRequest('/drivers/location', {
+            method: 'PATCH',
+            body: JSON.stringify({ lat, lng })
+        });
+    },
+
+    async updatePassengerLocation(rideId, lat, lng) {
+        return apiRequest(`/rides/${encodeURIComponent(rideId)}/passenger-location`, {
             method: 'PATCH',
             body: JSON.stringify({ lat, lng })
         });
@@ -246,7 +252,7 @@ const BukarideDB = {
     },
 
     // ========================================================================
-    // 4. ADMIN DASHBOARD & PAYMENT REVIEWS
+    // 4. ADMIN DASHBOARD, PAYMENT REVIEWS & MEMBER REMOVAL
     // ========================================================================
 
     async getAdminDashboard() {
