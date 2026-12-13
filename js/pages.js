@@ -69,6 +69,39 @@ function ensureLeafletLoaded() {
   });
 }
 
+// Attach Street & Satellite map layers with a layer switcher control
+function attachMapLayers(L, mapInstance, defaultStyle = 'satellite', showControl = true) {
+  const streetLayer = L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+    attribution: '© OpenStreetMap',
+    maxZoom: 19
+  });
+
+  // High-resolution Satellite imagery + place/road labels overlay (free, no API key)
+  const satelliteBase = L.tileLayer(
+    'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
+    { attribution: '© Esri Satellite', maxZoom: 19 }
+  );
+  const satelliteLabels = L.tileLayer(
+    'https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}',
+    { maxZoom: 19, opacity: 0.85 }
+  );
+  const satelliteLayer = L.layerGroup([satelliteBase, satelliteLabels]);
+
+  if (defaultStyle === 'street') {
+    streetLayer.addTo(mapInstance);
+  } else {
+    satelliteLayer.addTo(mapInstance);
+  }
+
+  if (showControl) {
+    L.control.layers(
+      { '🛰️ Satellite': satelliteLayer, '🗺️ Street': streetLayer },
+      null,
+      { position: 'bottomleft', collapsed: false }
+    ).addTo(mapInstance);
+  }
+}
+
 // Resolve coordinates for a driver or ride, with slight offset if GPS is unavailable on desktop
 function getMarkerCoords(entity, town, index = 0) {
   const lat = parseFloat(entity.lat ?? entity.driverLat);
@@ -1214,10 +1247,8 @@ Pages['passenger-dashboard_init'] = async function() {
           : fallbackCenter);
 
     if (!passengerMap) {
-      passengerMap = L.map('passengerLiveMap').setView(pickupCenter, 15);
-      L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
-        attribution: '© OpenStreetMap'
-      }).addTo(passengerMap);
+      passengerMap = L.map('passengerLiveMap').setView(pickupCenter, 16);
+      attachMapLayers(L, passengerMap, 'satellite', true);
       driverMarkersLayer = L.layerGroup().addTo(passengerMap);
     }
 
@@ -1639,10 +1670,8 @@ Pages['driver-dashboard_init'] = async function() {
 
     if (mapContainerId === 'driverActiveRideMap') {
       if (!driverActiveMap) {
-        driverActiveMap = L.map(mapContainerId).setView(passCoords, 15);
-        L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
-          attribution: '© OpenStreetMap'
-        }).addTo(driverActiveMap);
+        driverActiveMap = L.map(mapContainerId).setView(passCoords, 16);
+        attachMapLayers(L, driverActiveMap, 'satellite', true);
         driverMapLayer = L.layerGroup().addTo(driverActiveMap);
       }
       setTimeout(() => driverActiveMap && driverActiveMap.invalidateSize(), 150);
@@ -1651,9 +1680,9 @@ Pages['driver-dashboard_init'] = async function() {
       const distMeters = currentDriverCoords ? calcDistanceMeters(currentDriverCoords, passCoords) : null;
       const distText = formatDistanceLabel(distMeters);
       const distBadge = document.getElementById('driverPassengerDistance');
-      if (distBadge) {
-        distBadge.textContent = distText ? `📍 Passenger is ${distText}` : '📍 Tracking passenger live location';
-      }
+      const previewMap = L.map(mapContainerId, { zoomControl: false, dragging: false }).setView(passCoords, 16);
+      mapEl._bkrMap = previewMap;
+      attachMapLayers(L, previewMap, 'satellite', false);
 
       const passengerIcon = L.divIcon({
         html: '<div style="font-size:26px;line-height:1;">🧑</div>',
