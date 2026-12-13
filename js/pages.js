@@ -1025,8 +1025,31 @@ Pages['passenger-dashboard'] = function(user) {
                   <div style="font-size:0.72rem;font-weight:700;color:#065f46;text-transform:uppercase;letter-spacing:0.5px;">Your Driver Is On The Way</div>
                   <div id="assignedDriverName" style="font-weight:700;font-size:1.05rem;color:#0f172a;margin-top:0.15rem;"></div>
                   <div id="assignedDriverVehicle" style="font-size:0.85rem;color:#475569;"></div>
+                  <div id="assignedRideFareLabel" style="font-size:0.85rem;font-weight:700;color:#065f46;margin-top:0.25rem;"></div>
                 </div>
                 <a id="assignedDriverCallBtn" href="#" class="btn btn-primary btn-sm" style="text-decoration:none;white-space:nowrap;">📞 Call</a>
+              </div>
+            </div>
+
+            <!-- Driver Fare Offer Card (Shown when driver submits fare for passenger approval) -->
+            <div id="fareOfferBanner" style="display:none;background:#fffbeb;border:2px solid #f59e0b;border-radius:12px;padding:1rem;margin-bottom:0.85rem;">
+              <div style="font-size:0.75rem;font-weight:700;color:#b45309;text-transform:uppercase;letter-spacing:0.5px;">Driver Fare Quote Received</div>
+              <div style="display:flex;justify-content:space-between;align-items:center;margin:0.4rem 0 0.65rem;gap:0.75rem;">
+                <div>
+                  <div id="offerDriverName" style="font-weight:700;font-size:1rem;color:#0f172a;"></div>
+                  <div id="offerDriverVehicle" style="font-size:0.82rem;color:#475569;"></div>
+                </div>
+                <div style="text-align:right;">
+                  <div style="font-size:0.72rem;color:#64748b;">Proposed Fare</div>
+                  <div id="offerFareAmount" style="font-size:1.35rem;font-weight:800;color:#065f46;"></div>
+                </div>
+              </div>
+              <p style="font-size:0.78rem;color:#78350f;margin-bottom:0.75rem;">
+                Direct driver fare (paid directly to your driver). Accept to confirm your trip.
+              </p>
+              <div style="display:grid;grid-template-columns:1fr 1fr;gap:0.6rem;">
+                <button type="button" id="acceptFareBtn" class="btn btn-primary" onclick="respondToFareOffer(true)">✓ Accept &amp; Confirm</button>
+                <button type="button" id="declineFareBtn" class="btn btn-outline" style="color:var(--coral);border-color:var(--coral);" onclick="respondToFareOffer(false)">✕ Decline</button>
               </div>
             </div>
 
@@ -1244,37 +1267,9 @@ Pages['passenger-dashboard_init'] = async function() {
         passengerMap.fitBounds([pickupCenter, coords], { padding: [45, 45], maxZoom: 16 });
         hasFittedAcceptedBounds = true;
       }
-    } else {
-      hasFittedAcceptedBounds = false;
-      const bounds = [pickupCenter];
-      onlineDrivers.forEach((drv, idx) => {
-        const coords = getMarkerCoords(drv, drv.town || town, idx);
-        bounds.push(coords);
-        L.marker(coords, { icon: taxiIcon })
-          .addTo(driverMarkersLayer)
-          .bindPopup(`<strong>🚕 ${drv.name}</strong><br>${drv.vehicle || 'Taxi'} ${drv.make ? '· ' + drv.make : ''}`);
-      });
-      if (bounds.length > 1) {
-        passengerMap.fitBounds(bounds, { padding: [35, 35], maxZoom: 16 });
-      } else {
-        passengerMap.setView(pickupCenter, 15);
-      }
-    }
-  }
-
-  async function loadPassengerData() {
-    try {
-      const [drivers, rides] = await Promise.all([
-        DB.getOnlineDrivers(),
-        DB.getMyRides()
-      ]);
-
-      const countEl = document.getElementById('onlineDriversLabel');
-      if (countEl) {
-        countEl.innerHTML = `<span class="pulse-dot"></span> ${drivers.length} driver${drivers.length !== 1 ? 's' : ''} online nearby`;
-      }
-
-      const activeRide = [...rides].reverse().find(r => r.status === 'requested' || r.status === 'accepted');
+      const activeRide = [...rides].reverse().find(r =>
+        r.status === 'requested' || r.status === 'fare_offered' || r.status === 'accepted'
+      );
       const formCard = document.getElementById('requestRideCard');
       const trackerCard = document.getElementById('liveTripTrackerCard');
 
@@ -1285,24 +1280,51 @@ Pages['passenger-dashboard_init'] = async function() {
 
         document.getElementById('trackerRouteLabel').textContent = `${activeRide.from} → ${activeRide.to}`;
         const badge = document.getElementById('trackerStatusBadge');
-        badge.textContent = activeRide.status;
+        badge.textContent = activeRide.status === 'fare_offered' ? 'fare quote' : activeRide.status;
 
         const driverCard = document.getElementById('assignedDriverBanner');
+        const offerCard = document.getElementById('fareOfferBanner');
         const cancelBtn = document.getElementById('cancelTripBtn');
 
         if (activeRide.status === 'accepted') {
           startPassengerLiveStream(activeRide.id);
-          document.getElementById('trackerHeaderTitle').textContent = '🚕 Driver En Route';
+          document.getElementById('trackerHeaderTitle').textContent = '🚕 Trip Confirmed — Driver En Route';
           badge.style.background = '#d1fae5';
           badge.style.color = '#065f46';
+          if (offerCard) offerCard.style.display = 'none';
           driverCard.style.display = 'block';
           document.getElementById('assignedDriverName').textContent = activeRide.driverName || 'Assigned Driver';
           document.getElementById('assignedDriverVehicle').textContent =
             `${activeRide.driverVehicle || 'Taxi'}${activeRide.driverMake ? ' · ' + activeRide.driverMake : ''}`;
+          const fareVal = parseFloat(activeRide.fareAmount);
+          const fareLbl = document.getElementById('assignedRideFareLabel');
+          if (fareLbl) {
+            fareLbl.textContent = !isNaN(fareVal) && fareVal > 0 ? `Agreed Fare: PGK ${fareVal.toFixed(2)}` : '';
+          }
           const callBtn = document.getElementById('assignedDriverCallBtn');
           if (callBtn && activeRide.driverPhone) {
             callBtn.href = `tel:${activeRide.driverPhone}`;
           }
+          if (cancelBtn) {
+            cancelBtn.style.display = 'block';
+            if (!cancelBtn.dataset.confirming) cancelBtn.textContent = 'Cancel Trip';
+          }
+        } else if (activeRide.status === 'fare_offered') {
+          stopPassengerLiveStream();
+          document.getElementById('trackerHeaderTitle').textContent = '💰 Fare Quote Received';
+          badge.style.background = '#fef3c7';
+          badge.style.color = '#92400e';
+          driverCard.style.display = 'none';
+          if (offerCard) {
+            offerCard.style.display = 'block';
+            document.getElementById('offerDriverName').textContent = `🚕 ${activeRide.driverName || 'Driver'}`;
+            document.getElementById('offerDriverVehicle').textContent =
+              `${activeRide.driverVehicle || 'Taxi'}${activeRide.driverMake ? ' · ' + activeRide.driverMake : ''}`;
+            const fareVal = parseFloat(activeRide.fareAmount) || 0;
+            document.getElementById('offerFareAmount').textContent = `PGK ${fareVal.toFixed(2)}`;
+          }
+          document.getElementById('trackerSubtitle').textContent =
+            'Review the driver’s proposed fare above to confirm your trip.';
           if (cancelBtn) {
             cancelBtn.style.display = 'block';
             if (!cancelBtn.dataset.confirming) cancelBtn.textContent = 'Cancel Trip';
@@ -1313,8 +1335,9 @@ Pages['passenger-dashboard_init'] = async function() {
           badge.style.background = '#fef3c7';
           badge.style.color = '#92400e';
           driverCard.style.display = 'none';
+          if (offerCard) offerCard.style.display = 'none';
           document.getElementById('trackerSubtitle').textContent =
-            `Showing ${drivers.length} available driver${drivers.length !== 1 ? 's' : ''} nearby...`;
+            `Waiting for a driver to send a fare quote (${drivers.length} online nearby)...`;
           if (cancelBtn) {
             cancelBtn.style.display = 'block';
             if (!cancelBtn.dataset.confirming) cancelBtn.textContent = 'Cancel Trip';
@@ -1325,29 +1348,29 @@ Pages['passenger-dashboard_init'] = async function() {
       } else if (formCard && trackerCard) {
         stopPassengerLiveStream();
         hasFittedAcceptedBounds = false;
-        activeTripId = null;
-        formCard.style.display = 'block';
-        trackerCard.style.display = 'none';
-      }
+  window.respondToFareOffer = async function(accepted) {
+    if (!activeTripId) return;
+    const accBtn = document.getElementById('acceptFareBtn');
+    const decBtn = document.getElementById('declineFareBtn');
+    if (accBtn) accBtn.disabled = true;
+    if (decBtn) decBtn.disabled = true;
 
-      const recentEl = document.getElementById('recentRidesList');
-      const allEl = document.getElementById('allRidesList');
-      const recent = rides.slice(-3).reverse();
-
-      if (recentEl) {
-        recentEl.innerHTML = recent.length
-          ? recent.map(r => renderRideItem(r)).join('')
-          : '<p class="empty-msg">No rides yet. Request your first ride above!</p>';
+    try {
+      if (accepted) {
+        await DB.acceptRideFare(activeTripId);
+        App.toast('Fare accepted! Your trip is confirmed.', 'success');
+      } else {
+        await DB.declineRideFare(activeTripId);
+        App.toast('Fare declined. Searching for another driver quote...', 'info');
       }
-      if (allEl) {
-        allEl.innerHTML = rides.length
-          ? [...rides].reverse().map(r => renderRideItem(r)).join('')
-          : '<p class="empty-msg">No ride history yet.</p>';
-      }
+      await loadPassengerData();
     } catch (err) {
-      console.error('Passenger data load error:', err);
+      App.toast(err.message || 'Could not respond to fare offer.', 'error');
+    } finally {
+      if (accBtn) accBtn.disabled = false;
+      if (decBtn) decBtn.disabled = false;
     }
-  }
+  };
 
   window.cancelActiveTrip = async function() {
     if (!activeTripId) return;
@@ -1409,14 +1432,16 @@ Pages['passenger-dashboard_init'] = async function() {
 };
 
 function renderRideItem(r) {
+  const fare = parseFloat(r.fareAmount);
+  const fareStr = !isNaN(fare) && fare > 0 ? ` · PGK ${fare.toFixed(2)}` : '';
   return `
     <div class="ride-item">
       <div class="ri-icon">🚕</div>
       <div class="ri-details">
         <div class="ri-route">${r.from} → ${r.to}</div>
-        <div class="ri-meta">${App.formatDate(r.date)} · ${r.status}${r.driverName ? ' · Driver: ' + r.driverName : ''}</div>
+        <div class="ri-meta">${App.formatDate(r.date)} · ${r.status}${fareStr}${r.driverName ? ' · Driver: ' + r.driverName : ''}</div>
       </div>
-      <span class="status-pill status-${r.status}">${r.status}</span>
+      <span class="status-pill status-${r.status}">${r.status === 'fare_offered' ? 'fare quote' : r.status}</span>
     </div>`;
 }
 
@@ -1675,11 +1700,15 @@ Pages['driver-dashboard_init'] = async function() {
         activeSection.style.display = 'block';
 
         if (!document.getElementById('driverActiveRideMap')) {
+          const agreedFare = parseFloat(activeRide.fareAmount);
           activeCard.innerHTML = `
             <div class="active-ride-card">
               <div style="display:flex;justify-content:space-between;align-items:center;">
                 <div class="arc-passenger">🧑 ${activeRide.passengerName || 'Passenger'}</div>
-                ${activeRide.passengerPhone ? `<a href="tel:${activeRide.passengerPhone}" class="btn btn-sm btn-outline" style="text-decoration:none;">📞 Call</a>` : ''}
+                <div style="display:flex;align-items:center;gap:0.5rem;">
+                  ${!isNaN(agreedFare) && agreedFare > 0 ? `<span style="background:#d1fae5;color:#065f46;font-weight:700;font-size:0.82rem;padding:4px 10px;border-radius:999px;">PGK ${agreedFare.toFixed(2)}</span>` : ''}
+                  ${activeRide.passengerPhone ? `<a href="tel:${activeRide.passengerPhone}" class="btn btn-sm btn-outline" style="text-decoration:none;">📞 Call</a>` : ''}
+                </div>
               </div>
               <div id="driverPassengerDistance" style="font-size:0.82rem;font-weight:700;color:var(--green);margin-top:0.35rem;">📍 Tracking passenger live location...</div>
               <div class="rri-route" style="margin:0.65rem 0">
@@ -1787,17 +1816,42 @@ Pages['driver-dashboard_init'] = async function() {
         list.innerHTML = '<p class="empty-msg">No ride requests right now. Stay online — requests appear here automatically.</p>';
         return;
       }
-      list.innerHTML = requests.map(r => `
-        <div class="ride-req-item" style="flex-direction:column;align-items:stretch;gap:0.65rem;">
-          <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:0.75rem;">
+
+      // Preserve any fare amounts the driver is currently typing before re-rendering
+      const savedDrafts = {};
+      document.querySelectorAll('[id^="fareInput-"]').forEach(inp => {
+        savedDrafts[inp.id] = inp.value;
+      });
+
+      list.innerHTML = requests.map(r => {
+        const isWaitingPassenger = r.status === 'fare_offered';
+        const quotedFare = parseFloat(r.fareAmount) || '';
+        const draftVal = savedDrafts[`fareInput-${r.id}`] ?? quotedFare;
+
+        return `
+        <div class="ride-req-item" style="flex-direction:column;align-items:stretch;gap:0.65rem;${isWaitingPassenger ? 'border:2px solid #f59e0b;background:#fffbeb;' : ''}">
+          <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:0.75rem;flex-wrap:wrap;">
             <div class="rri-info">
               <div class="rri-passenger">🧑 ${r.passengerName || 'Passenger'} · <span class="rri-town">${r.town}</span></div>
               <div class="rri-route"><span class="rri-from">📍 ${r.from}</span> <span class="rri-arrow">→</span> <span class="rri-to">🎯 ${r.to}</span></div>
             </div>
-            <button class="btn btn-primary btn-sm" onclick="acceptReq('${r.id}', '${(r.passengerName || 'Passenger').replace(/'/g, "\\'")}', '${r.from.replace(/'/g, "\\'")}', '${r.to.replace(/'/g, "\\'")}', ${r.pickupLat ?? 'null'}, ${r.pickupLng ?? 'null'}, '${(r.town || 'Buka Town').replace(/'/g, "\\'")}', '${(r.passengerPhone || '').replace(/'/g, "\\'")}')">Accept</button>
           </div>
+
           <div id="reqPreviewMap-${r.id}" style="height:140px;width:100%;border-radius:10px;border:1px solid var(--border);z-index:1;"></div>
-        </div>`).join('');
+
+          <div style="display:flex;align-items:center;gap:0.5rem;margin-top:0.15rem;">
+            <div style="display:flex;align-items:center;background:#fff;border:1px solid var(--border);border-radius:8px;padding:0 0.65rem;flex:1;">
+              <span style="font-weight:700;color:var(--muted);font-size:0.85rem;margin-right:0.35rem;">PGK</span>
+              <input type="number" id="fareInput-${r.id}" min="1" step="0.5" placeholder="Enter fare" value="${draftVal}"
+                style="border:none;outline:none;padding:0.55rem 0;width:100%;font-weight:700;font-size:0.95rem;" />
+            </div>
+            <button type="button" class="btn btn-primary btn-sm" id="quoteBtn-${r.id}" onclick="sendFareQuote('${r.id}')">
+              ${isWaitingPassenger ? 'Update Fare Quote' : 'Send Fare Quote →'}
+            </button>
+          </div>
+          ${isWaitingPassenger ? `<div style="font-size:0.8rem;font-weight:600;color:#b45309;">⏳ Sent PGK ${Number(r.fareAmount).toFixed(2)} — waiting for passenger to accept...</div>` : ''}
+        </div>`;
+      }).join('');
 
       for (const r of requests) {
         await renderDriverPassengerMap(
@@ -1813,6 +1867,34 @@ Pages['driver-dashboard_init'] = async function() {
       list.innerHTML = '<p class="empty-msg">Waiting for ride requests...</p>';
     }
   }
+
+  window.sendFareQuote = async function(reqId) {
+    const input = document.getElementById(`fareInput-${reqId}`);
+    const btn = document.getElementById(`quoteBtn-${reqId}`);
+    const fare = input ? parseFloat(input.value) : NaN;
+
+    if (isNaN(fare) || fare <= 0) {
+      App.toast('Please enter a valid fare amount in PGK.', 'error');
+      return;
+    }
+
+    if (btn) {
+      btn.disabled = true;
+      btn.textContent = 'Sending...';
+    }
+
+    try {
+      await DB.offerRideFare(reqId, fare);
+      App.toast(`Fare quote of PGK ${fare.toFixed(2)} sent to passenger!`, 'success');
+      await pollRequests();
+    } catch (e) {
+      App.toast(e.message || 'Could not send fare quote.', 'error');
+      if (btn) {
+        btn.disabled = false;
+        btn.textContent = 'Send Fare Quote →';
+      }
+    }
+  };
 
   window.acceptReq = async function(reqId, name, from, to, pickupLat, pickupLng, town, passengerPhone) {
     try {
