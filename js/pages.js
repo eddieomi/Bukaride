@@ -1,4 +1,4 @@
-// BukaRide - Page Renderers (Connected to Live PostgreSQL Backend API + Two-Way Live Maps)
+// BukaRide - Page Renderers (Connected to Live PostgreSQL Backend API + Fare Quotes & Two-Way Live Maps)
 const Pages = {};
 
 // Default town coordinates in Bougainville (Buka Town & Arawa Town)
@@ -406,7 +406,7 @@ Pages['home'] = function(user) {
             </div>
             <div class="driver-eta">3 min</div>
           </div>
-          <div class="pc-footer">Covered by Monthly Plan · PGK 0 trip fee</div>
+          <div class="pc-footer">Covered by Monthly Plan · PGK 0 platform fee</div>
         </div>
       </div>
     </section>
@@ -453,7 +453,7 @@ Pages['home'] = function(user) {
               <li>✓ Unlimited ride requests</li>
               <li>✓ Buka Town &amp; Arawa Town coverage</li>
               <li>✓ Verified drivers only</li>
-              <li>✓ Direct driver contact</li>
+              <li>✓ Direct driver fare quotes</li>
             </ul>
             <button class="btn btn-primary btn-block" onclick="App.navigate('register',{role:'passenger'})">Subscribe as Passenger</button>
           </div>
@@ -464,7 +464,7 @@ Pages['home'] = function(user) {
             <div class="price-alt">or PGK 1,500/year (save PGK 300)</div>
             <ul class="price-list">
               <li>✓ Keep 100% of passenger fares</li>
-              <li>✓ Real-time ride request alerts</li>
+              <li>✓ Quote your own trip fares</li>
               <li>✓ Go online / offline anytime</li>
               <li>✓ Verified driver badge</li>
             </ul>
@@ -953,7 +953,7 @@ async function checkApprovalStatus() {
 }
 
 // ============================================================================
-// PASSENGER DASHBOARD (WITH AUTOMATIC GPS + EXPANDED LIVE TRACKING)
+// PASSENGER DASHBOARD (AUTOMATIC GPS + FARE QUOTE APPROVAL + LIVE TRACKING)
 // ============================================================================
 Pages['passenger-dashboard'] = function(user) {
   const days = App.daysUntil(user.subscriptionExpiry);
@@ -1008,7 +1008,7 @@ Pages['passenger-dashboard'] = function(user) {
             <button class="btn btn-primary btn-block btn-lg" id="reqRideBtn" onclick="doRequestRide()">🚕 Request Ride</button>
           </div>
 
-          <!-- Live Trip Map Radar & Active Driver Tracker (Shown when ride is requested or accepted) -->
+          <!-- Live Trip Map Radar, Fare Offer & Active Driver Tracker -->
           <div class="ride-box" id="liveTripTrackerCard" style="display:none;border:2px solid var(--green);">
             <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:0.75rem;">
               <div>
@@ -1018,7 +1018,7 @@ Pages['passenger-dashboard'] = function(user) {
               <span class="status-pill" id="trackerStatusBadge" style="background:#fef3c7;color:#92400e;">requested</span>
             </div>
 
-            <!-- Assigned Driver Details Banner (Only shown after driver accepts) -->
+            <!-- Assigned Driver Details Banner (Only shown after passenger accepts fare) -->
             <div id="assignedDriverBanner" style="display:none;background:#ecfdf5;border:1px solid #a7f3d0;border-radius:12px;padding:0.85rem;margin-bottom:0.85rem;">
               <div style="display:flex;justify-content:space-between;align-items:center;gap:0.75rem;">
                 <div>
@@ -1267,6 +1267,36 @@ Pages['passenger-dashboard_init'] = async function() {
         passengerMap.fitBounds([pickupCenter, coords], { padding: [45, 45], maxZoom: 16 });
         hasFittedAcceptedBounds = true;
       }
+    } else {
+      hasFittedAcceptedBounds = false;
+      const bounds = [pickupCenter];
+      onlineDrivers.forEach((drv, idx) => {
+        const coords = getMarkerCoords(drv, drv.town || town, idx);
+        bounds.push(coords);
+        L.marker(coords, { icon: taxiIcon })
+          .addTo(driverMarkersLayer)
+          .bindPopup(`<strong>🚕 ${drv.name}</strong><br>${drv.vehicle || 'Taxi'} ${drv.make ? '· ' + drv.make : ''}`);
+      });
+      if (bounds.length > 1) {
+        passengerMap.fitBounds(bounds, { padding: [35, 35], maxZoom: 16 });
+      } else {
+        passengerMap.setView(pickupCenter, 15);
+      }
+    }
+  }
+
+  async function loadPassengerData() {
+    try {
+      const [drivers, rides] = await Promise.all([
+        DB.getOnlineDrivers(),
+        DB.getMyRides()
+      ]);
+
+      const countEl = document.getElementById('onlineDriversLabel');
+      if (countEl) {
+        countEl.innerHTML = `<span class="pulse-dot"></span> ${drivers.length} driver${drivers.length !== 1 ? 's' : ''} online nearby`;
+      }
+
       const activeRide = [...rides].reverse().find(r =>
         r.status === 'requested' || r.status === 'fare_offered' || r.status === 'accepted'
       );
@@ -1348,6 +1378,30 @@ Pages['passenger-dashboard_init'] = async function() {
       } else if (formCard && trackerCard) {
         stopPassengerLiveStream();
         hasFittedAcceptedBounds = false;
+        activeTripId = null;
+        formCard.style.display = 'block';
+        trackerCard.style.display = 'none';
+      }
+
+      const recentEl = document.getElementById('recentRidesList');
+      const allEl = document.getElementById('allRidesList');
+      const recent = rides.slice(-3).reverse();
+
+      if (recentEl) {
+        recentEl.innerHTML = recent.length
+          ? recent.map(r => renderRideItem(r)).join('')
+          : '<p class="empty-msg">No rides yet. Request your first ride above!</p>';
+      }
+      if (allEl) {
+        allEl.innerHTML = rides.length
+          ? [...rides].reverse().map(r => renderRideItem(r)).join('')
+          : '<p class="empty-msg">No ride history yet.</p>';
+      }
+    } catch (err) {
+      console.error('Passenger data load error:', err);
+    }
+  }
+
   window.respondToFareOffer = async function(accepted) {
     if (!activeTripId) return;
     const accBtn = document.getElementById('acceptFareBtn');
@@ -1470,7 +1524,7 @@ async function doRequestRide() {
       pickupLng: coords ? coords.lng : null
     });
     document.getElementById('rideTo').value = '';
-    App.toast('Ride requested! Viewing nearby drivers...', 'success');
+    App.toast('Ride requested! Waiting for driver fare quotes...', 'success');
     if (typeof window.reloadPassengerDashboard === 'function') {
       await window.reloadPassengerDashboard();
     }
@@ -1492,7 +1546,7 @@ function showTab(name, btn) {
 }
 
 // ============================================================================
-// DRIVER DASHBOARD (WITH EXPANDED LIVE TWO-WAY PASSENGER TRACKING)
+// DRIVER DASHBOARD (WITH FARE QUOTING & EXPANDED LIVE PASSENGER TRACKING)
 // ============================================================================
 Pages['driver-dashboard'] = function(user) {
   const days = App.daysUntil(user.subscriptionExpiry);
@@ -1893,43 +1947,6 @@ Pages['driver-dashboard_init'] = async function() {
         btn.disabled = false;
         btn.textContent = 'Send Fare Quote →';
       }
-    }
-  };
-
-  window.acceptReq = async function(reqId, name, from, to, pickupLat, pickupLng, town, passengerPhone) {
-    try {
-      await DB.acceptRide(reqId);
-      App.toast('Ride accepted!', 'success');
-      driverActiveMap = null;
-      hasFittedDriverBounds = false;
-      document.getElementById('rideRequestsSection').style.display = 'none';
-      const activeSection = document.getElementById('activeRideSection');
-      const activeCard = document.getElementById('activeRideCard');
-      activeSection.style.display = 'block';
-      activeCard.innerHTML = `
-        <div class="active-ride-card">
-          <div style="display:flex;justify-content:space-between;align-items:center;">
-            <div class="arc-passenger">🧑 ${name}</div>
-            ${passengerPhone ? `<a href="tel:${passengerPhone}" class="btn btn-sm btn-outline" style="text-decoration:none;">📞 Call</a>` : ''}
-          </div>
-          <div id="driverPassengerDistance" style="font-size:0.82rem;font-weight:700;color:var(--green);margin-top:0.35rem;">📍 Tracking passenger live location...</div>
-          <div class="rri-route" style="margin:0.65rem 0">
-            <span class="rri-from">📍 ${from}</span>
-            <span class="rri-arrow">→</span>
-            <span class="rri-to">🎯 ${to}</span>
-          </div>
-          <div id="driverMapWrap" style="position:relative;margin-bottom:0.85rem;z-index:1;">
-            <button type="button" onclick="toggleExpandedMap('driverMapWrap', this)" style="position:absolute;top:10px;right:10px;z-index:1000;background:#fff;border:1px solid #cbd5e1;border-radius:8px;padding:6px 10px;font-size:0.78rem;font-weight:700;cursor:pointer;box-shadow:0 2px 6px rgba(0,0,0,0.18);">
-              ⛶ Expand Map
-            </button>
-            <div id="driverActiveRideMap" style="height:56vh;min-height:380px;width:100%;border-radius:12px;border:1px solid var(--border);z-index:1;"></div>
-          </div>
-          <button class="btn btn-primary btn-block" onclick="completeRide('${reqId}')">Mark as Complete ✓</button>
-        </div>`;
-
-      await renderDriverPassengerMap('driverActiveRideMap', pickupLat, pickupLng, name, from, town);
-    } catch (e) {
-      App.toast(e.message || 'Could not accept ride.', 'error');
     }
   };
 
