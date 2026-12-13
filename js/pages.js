@@ -1,10 +1,54 @@
-// BukaRide - Page Renderers (Connected to Live Backend API)
+// BukaRide - Page Renderers (Connected to Live PostgreSQL Backend API + Two-Way Live Maps)
 const Pages = {};
 
 // Default town coordinates in Bougainville (Buka Town & Arawa Town)
 const TOWN_COORDS = {
   'Buka Town': [-5.4319, 154.6725],
   'Arawa Town': [-6.2297, 155.5660]
+};
+
+// Calculate straight-line distance between two [lat, lng] points in meters
+function calcDistanceMeters(coordA, coordB) {
+  if (!coordA || !coordB) return null;
+  const toRad = d => (d * Math.PI) / 180;
+  const R = 6371000;
+  const dLat = toRad(coordB[0] - coordA[0]);
+  const dLng = toRad(coordB[1] - coordA[1]);
+  const a = Math.sin(dLat / 2) ** 2 +
+            Math.cos(toRad(coordA[0])) * Math.cos(toRad(coordB[0])) * Math.sin(dLng / 2) ** 2;
+  return Math.round(R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a)));
+}
+
+function formatDistanceLabel(meters) {
+  if (meters === null || isNaN(meters)) return '';
+  return meters < 1000 ? `${meters} m away` : `${(meters / 1000).toFixed(1)} km away`;
+}
+
+// Toggle full-screen expanded mode on any live map wrapper
+window.toggleExpandedMap = function(wrapperId, btnEl) {
+  const wrap = document.getElementById(wrapperId);
+  if (!wrap) return;
+  const isExpanded = wrap.classList.toggle('bkr-map-fullscreen');
+  if (isExpanded) {
+    wrap.style.position = 'fixed';
+    wrap.style.inset = '0';
+    wrap.style.zIndex = '9999';
+    wrap.style.background = '#fff';
+    wrap.style.padding = '0';
+    wrap.style.margin = '0';
+    const mapDiv = wrap.querySelector('[id$="Map"]');
+    if (mapDiv) { mapDiv.style.height = '100vh'; mapDiv.style.borderRadius = '0'; }
+    if (btnEl) btnEl.textContent = '✕ Exit Full Screen';
+  } else {
+    wrap.style.position = 'relative';
+    wrap.style.inset = '';
+    wrap.style.zIndex = '1';
+    wrap.style.background = '';
+    const mapDiv = wrap.querySelector('[id$="Map"]');
+    if (mapDiv) { mapDiv.style.height = '56vh'; mapDiv.style.minHeight = '380px'; mapDiv.style.borderRadius = '12px'; }
+    if (btnEl) btnEl.textContent = '⛶ Expand Map';
+  }
+  window.dispatchEvent(new Event('resize'));
 };
 
 // Dynamically load Leaflet.js & CSS for interactive live maps (zero API key required)
@@ -18,669 +62,971 @@ function ensureLeafletLoaded() {
       link.href = 'https://unpkg.com/leaflet@1.9.4/dist/leaflet.css';
       document.head.appendChild(link);
     }
-    const existingScript = document.getElementById('leaflet-js');
-    if (existingScript) {
-      existingScript.addEventListener('load', () => resolve(window.L));
-      return;
-    }
     const script = document.createElement('script');
-    script.id = 'leaflet-js';
     script.src = 'https://unpkg.com/leaflet@1.9.4/dist/leaflet.js';
     script.onload = () => resolve(window.L);
     document.head.appendChild(script);
   });
 }
 
-// ─── HOME / LANDING ───────────────────────────────────────────────────────────
-Pages['home'] = function() {
-  return `
-  <div class="landing">
-    <nav class="nav">
-      <div class="nav-logo">buka<span>ride</span></div>
-      <div class="nav-links">
-        <a href="#" data-nav="login" class="nav-link">Sign in</a>
-        <a href="#" data-nav="register-passenger" class="btn btn-sm btn-outline">Get started</a>
-      </div>
-    </nav>
+// Resolve coordinates for a driver or ride, with slight offset if GPS is unavailable on desktop
+function getMarkerCoords(entity, town, index = 0) {
+  const lat = parseFloat(entity.lat ?? entity.driverLat);
+  const lng = parseFloat(entity.lng ?? entity.driverLng);
+  if (!isNaN(lat) && !isNaN(lng)) return [lat, lng];
+  const base = TOWN_COORDS[town] || TOWN_COORDS['Buka Town'];
+  const angle = (index * 1.4) + 0.5;
+  return [base[0] + Math.sin(angle) * 0.0025, base[1] + Math.cos(angle) * 0.0025];
+}
 
-    <section class="hero">
-      <div class="hero-label">Bougainville's ride platform</div>
-      <h1 class="hero-title">Move around<br><span class="accent">Buka & Arawa</span><br>with ease.</h1>
-      <p class="hero-body">Subscribe once. Ride anytime. BukaRide connects passengers with trusted local taxi drivers across Buka Town and Arawa Town.</p>
-      <div class="hero-actions">
-        <a href="#" data-nav="register-passenger" class="btn btn-primary btn-lg">I need a ride</a>
-        <a href="#" data-nav="register-driver" class="btn btn-secondary btn-lg">I'm a driver</a>
-      </div>
-    </section>
+// ============================================================================
+// SOCIAL & WHATSAPP AUTH HELPER (Shared across Login & Register pages)
+// ============================================================================
+async function initSocialAuthUI(defaultRole = 'passenger') {
+  const providers = await DB.getAuthProviders();
 
-    <section class="how-section">
-      <div class="section-label">How it works</div>
-      <div class="steps-grid">
-        <div class="step-card">
-          <div class="step-num">01</div>
-          <h3>Choose your role</h3>
-          <p>Sign up as a passenger or taxi driver in Buka Town or Arawa Town.</p>
-        </div>
-        <div class="step-card">
-          <div class="step-num">02</div>
-          <h3>Pay via bank transfer</h3>
-          <p>Transfer your subscription to our BSP account and upload your proof of payment.</p>
-        </div>
-        <div class="step-card">
-          <div class="step-num">03</div>
-          <h3>Get activated</h3>
-          <p>Our team verifies your payment within a few hours and activates your account via SMS.</p>
-        </div>
-        <div class="step-card">
-          <div class="step-num">04</div>
-          <h3>Start riding</h3>
-          <p>Request or accept rides anywhere in Buka and Arawa. No per-trip fees — ever.</p>
-        </div>
-      </div>
-    </section>
-
-    <section class="pricing-section">
-      <div class="section-label">Pricing</div>
-      <div class="pricing-grid">
-        <div class="pricing-card">
-          <div class="pricing-role">Passenger</div>
-          <div class="pricing-plans">
-            <div class="price-row"><span class="price-label">Monthly</span><span class="price-amt">USD $5</span></div>
-            <div class="price-row"><span class="price-label">Annual</span><span class="price-amt">USD $50 <em>save 17%</em></span></div>
-          </div>
-          <a href="#" data-nav="register-passenger" class="btn btn-primary" style="width:100%;margin-top:1.5rem;">Sign up as Passenger</a>
-        </div>
-        <div class="pricing-card pricing-card--driver">
-          <div class="pricing-role">Taxi Driver</div>
-          <div class="pricing-plans">
-            <div class="price-row"><span class="price-label">Monthly</span><span class="price-amt">USD $15</span></div>
-            <div class="price-row"><span class="price-label">Annual</span><span class="price-amt">USD $150 <em>save 17%</em></span></div>
-          </div>
-          <a href="#" data-nav="register-driver" class="btn btn-driver" style="width:100%;margin-top:1.5rem;">Sign up as Driver</a>
-        </div>
-      </div>
-    </section>
-
-    <footer class="footer">
-      <div class="footer-logo">buka<span>ride</span></div>
-      <p>Serving Buka Town &amp; Arawa Town, Bougainville, Papua New Guinea.</p>
-      <p class="footer-contact">Questions? WhatsApp us: <strong>+675 7000 0000</strong></p>
-      <p class="footer-small">© 2025 BukaRide Ltd. All rights reserved.</p>
-    </footer>
-  </div>`;
-};
-
-// ─── LOGIN ────────────────────────────────────────────────────────────────────
-Pages['login'] = function() {
-  return `
-  <div class="auth-shell">
-    <div class="auth-card">
-      <a href="#" data-nav="home" class="back-link">← Back</a>
-      <div class="auth-logo">buka<span>ride</span></div>
-      <h2 class="auth-title">Sign in</h2>
-      <p class="auth-sub">One-tap sign in with Gmail, Facebook, WhatsApp, or email.</p>
-
-      <!-- ONE-TAP SOCIAL & WHATSAPP SIGN-IN BUTTONS -->
-      <div style="display:flex;flex-direction:column;gap:0.6rem;margin-bottom:1.1rem;">
-        <div id="googleBtnContainer" style="display:flex;justify-content:center;"></div>
-        <button type="button" class="btn btn-outline btn-block" id="googleFallbackBtn" onclick="triggerGoogleSignIn()" style="display:flex;align-items:center;justify-content:center;gap:0.5rem;border-color:#dadce0;color:#3c4043;background:#fff;">
-          <strong style="color:#4285F4;font-size:1.05rem;">G</strong> Continue with Gmail / Google
-        </button>
-        <button type="button" class="btn btn-block" onclick="triggerFacebookSignIn()" style="display:flex;align-items:center;justify-content:center;gap:0.5rem;background:#1877F2;color:#fff;border:none;">
-          <strong style="font-size:1.05rem;">f</strong> Continue with Facebook
-        </button>
-        <button type="button" class="btn btn-block" onclick="toggleWhatsAppLoginBox()" style="display:flex;align-items:center;justify-content:center;gap:0.5rem;background:#25D366;color:#fff;border:none;">
-          <span>💬</span> Continue with WhatsApp
-        </button>
-      </div>
-
-      <!-- WHATSAPP OTP PANEL (Expandable) -->
-      <div id="whatsappAuthBox" style="display:none;background:#f0fdf4;border:1px solid #bbf7d0;border-radius:10px;padding:0.9rem;margin-bottom:1.1rem;">
-        <div class="form-group" style="margin-bottom:0.6rem;">
-          <label style="font-size:0.8rem;">WhatsApp Phone Number</label>
-          <input type="tel" id="waPhoneInput" placeholder="+675 7XXX XXXX" />
-        </div>
-        <div id="waCodeGroup" style="display:none;margin-bottom:0.6rem;">
-          <label style="font-size:0.8rem;">6-Digit WhatsApp Code</label>
-          <input type="text" id="waCodeInput" maxlength="6" placeholder="123456" style="letter-spacing:0.25rem;font-weight:700;text-align:center;" />
-        </div>
-        <button type="button" class="btn btn-primary btn-sm btn-block" id="waActionBtn" onclick="handleWhatsAppAuth()">Send WhatsApp Code</button>
-      </div>
-
-      <div style="display:flex;align-items:center;gap:0.75rem;margin:1rem 0;color:var(--muted);font-size:0.8rem;">
-        <div style="flex:1;height:1px;background:var(--border);"></div>
-        <span>OR WITH EMAIL</span>
-        <div style="flex:1;height:1px;background:var(--border);"></div>
-      </div>
-
-      <div class="form-group">
-        <label>Email address</label>
-        <input type="email" id="loginEmail" placeholder="you@example.com" />
-      </div>
-      <div class="form-group">
-        <label>Password</label>
-        <input type="password" id="loginPassword" placeholder="••••••••" />
-      </div>
-      <div id="loginError" class="form-error" style="display:none"></div>
-      <button class="btn btn-primary btn-block" id="loginSubmitBtn" onclick="doLogin()">Sign in with Email</button>
-      <p class="auth-footer">Don't have an account? <a href="#" data-nav="register-passenger">Sign up as Passenger</a> or <a href="#" data-nav="register-driver">as Driver</a></p>
-    </div>
-  </div>`;
-};
-
-Pages['login_init'] = async function() {
-  let waStep = 'phone';
-  let normalizedWaPhone = '';
-  let authProviders = { googleClientId: '', facebookAppId: '', whatsappEnabled: false };
-
-  // Fetch configured Google Client ID & Facebook App ID from backend
-  authProviders = await DB.getAuthProviders();
-
-  // Initialize Google Identity Services if GOOGLE_CLIENT_ID is configured
-  if (authProviders.googleClientId) {
-    if (!document.getElementById('gsi-script')) {
-      const s = document.createElement('script');
-      s.id = 'gsi-script';
-      s.src = 'https://accounts.google.com/gsi/client';
-      s.async = true;
-      s.onload = initGoogleButton;
-      document.head.appendChild(s);
-    } else if (window.google) {
-      initGoogleButton();
-    }
-  }
-
-  function initGoogleButton() {
-    if (!window.google || !authProviders.googleClientId) return;
-    window.google.accounts.id.initialize({
-      client_id: authProviders.googleClientId,
-      callback: async (response) => {
-        const err = document.getElementById('loginError');
-        try {
-          const data = await DB.loginWithGoogle(response.credential);
-          App.currentUser = data.user;
-          if (data.isNewUser) {
-            await startNewSocialSubscription(data.user);
-          } else {
-            App.route();
+  // 1. Google Identity Services
+  if (providers.googleClientId) {
+    const gWrap = document.getElementById('googleBtnContainer');
+    if (gWrap) {
+      const renderGsi = () => {
+        if (!window.google || !window.google.accounts) return;
+        window.google.accounts.id.initialize({
+          client_id: providers.googleClientId,
+          callback: async (response) => {
+            try {
+              const roleEl = document.querySelector('.role-tab.active');
+              const role = roleEl ? roleEl.dataset.role : defaultRole;
+              const townEl = document.getElementById('regTown');
+              const town = townEl ? townEl.value : 'Buka Town';
+              const res = await DB.loginWithGoogle(response.credential, { role, town });
+              App.currentUser = res.user;
+              App.toast('Signed in with Google!', 'success');
+              App.route();
+            } catch (err) {
+              App.toast(err.message || 'Google sign-in failed.', 'error');
+            }
           }
-        } catch (e) {
-          if (err) { err.textContent = e.message || 'Google sign-in failed.'; err.style.display = 'block'; }
-        }
+        });
+        window.google.accounts.id.renderButton(gWrap, {
+          theme: 'outline',
+          size: 'large',
+          width: 320,
+          text: 'continue_with'
+        });
+      };
+
+      if (window.google && window.google.accounts) {
+        renderGsi();
+      } else if (!document.getElementById('google-gsi-sdk')) {
+        const s = document.createElement('script');
+        s.id = 'google-gsi-sdk';
+        s.src = 'https://accounts.google.com/gsi/client';
+        s.async = true;
+        s.onload = renderGsi;
+        document.head.appendChild(s);
       }
-    });
-    const container = document.getElementById('googleBtnContainer');
-    const fallbackBtn = document.getElementById('googleFallbackBtn');
-    if (container) {
-      window.google.accounts.id.renderButton(container, { theme: 'outline', size: 'large', width: 320 });
-      if (fallbackBtn) fallbackBtn.style.display = 'none';
     }
+  } else {
+    const gFallback = document.getElementById('googleFallbackBtn');
+    if (gFallback) gFallback.style.display = 'flex';
   }
 
-  // Initialize Facebook JS SDK if FACEBOOK_APP_ID is configured
-  if (authProviders.facebookAppId && !document.getElementById('fb-sdk-script')) {
+  // 2. Facebook JavaScript SDK
+  if (providers.facebookAppId && !document.getElementById('facebook-jssdk')) {
     window.fbAsyncInit = function() {
       window.FB.init({
-        appId: authProviders.facebookAppId,
+        appId: providers.facebookAppId,
         cookie: true,
         xfbml: false,
         version: 'v21.0'
       });
     };
     const fbScript = document.createElement('script');
-    fbScript.id = 'fb-sdk-script';
+    fbScript.id = 'facebook-jssdk';
     fbScript.src = 'https://connect.facebook.net/en_US/sdk.js';
     fbScript.async = true;
     document.head.appendChild(fbScript);
   }
 
-  // Helper: When a brand-new user signs up via Google/Facebook/WhatsApp, create their initial $5 subscription invoice
-  async function startNewSocialSubscription(user) {
-    try {
-      const payRes = await DB.createSubscriptionPayment({
-        refCode: App.genRef(user.role || 'passenger'),
-        plan: 'monthly',
-        amount: user.role === 'driver' ? 15 : 5,
-        role: user.role || 'passenger',
-        town: user.town || 'Buka Town'
-      });
-      App.navigate('payment', { user, payment: payRes.payment });
-    } catch (_) {
-      App.route();
-    }
-  }
-
-  window.triggerGoogleSignIn = function() {
-    if (!authProviders.googleClientId) {
-      App.toast('Add GOOGLE_CLIENT_ID in Render Environment Variables to activate Gmail login.', 'info');
-      return;
-    }
-    if (window.google) window.google.accounts.id.prompt();
+  window.triggerGoogleFallback = () => {
+    App.toast('Add GOOGLE_CLIENT_ID in Render Environment Variables to enable Gmail login.', 'error');
   };
 
-  window.triggerFacebookSignIn = function() {
-    if (!authProviders.facebookAppId || !window.FB) {
-      App.toast('Add FACEBOOK_APP_ID in Render Environment Variables to activate Facebook login.', 'info');
+  window.triggerFacebookLogin = () => {
+    if (!providers.facebookAppId || !window.FB) {
+      App.toast('Add FACEBOOK_APP_ID in Render Environment Variables to enable Facebook login.', 'error');
       return;
     }
     window.FB.login(async (response) => {
-      const err = document.getElementById('loginError');
       if (response.authResponse && response.authResponse.accessToken) {
         try {
-          const data = await DB.loginWithFacebook(response.authResponse.accessToken);
-          App.currentUser = data.user;
-          if (data.isNewUser) {
-            await startNewSocialSubscription(data.user);
-          } else {
-            App.route();
-          }
-        } catch (e) {
-          if (err) { err.textContent = e.message || 'Facebook login failed.'; err.style.display = 'block'; }
+          const roleEl = document.querySelector('.role-tab.active');
+          const role = roleEl ? roleEl.dataset.role : defaultRole;
+          const townEl = document.getElementById('regTown');
+          const town = townEl ? townEl.value : 'Buka Town';
+          const res = await DB.loginWithFacebook(response.authResponse.accessToken, { role, town });
+          App.currentUser = res.user;
+          App.toast('Signed in with Facebook!', 'success');
+          App.route();
+        } catch (err) {
+          App.toast(err.message || 'Facebook sign-in failed.', 'error');
         }
       }
     }, { scope: 'public_profile,email' });
   };
 
-  window.toggleWhatsAppLoginBox = function() {
-    const box = document.getElementById('whatsappAuthBox');
-    if (box) box.style.display = box.style.display === 'none' ? 'block' : 'none';
+  window.openWhatsAppModal = () => {
+    const modal = document.getElementById('whatsappAuthModal');
+    if (modal) modal.style.display = 'flex';
   };
 
-  window.handleWhatsAppAuth = async function() {
-    const err = document.getElementById('loginError');
-    const btn = document.getElementById('waActionBtn');
-    err.style.display = 'none';
+  window.closeWhatsAppModal = () => {
+    const modal = document.getElementById('whatsappAuthModal');
+    if (modal) modal.style.display = 'none';
+  };
 
-    if (waStep === 'phone') {
-      const phone = document.getElementById('waPhoneInput').value.trim();
-      if (!phone) { err.textContent = 'Enter your WhatsApp phone number.'; err.style.display = 'block'; return; }
-      btn.disabled = true;
-      btn.textContent = 'Sending code...';
-      try {
-        const res = await DB.sendWhatsAppOtp(phone);
-        normalizedWaPhone = res.phone || phone;
-        waStep = 'code';
-        document.getElementById('waCodeGroup').style.display = 'block';
-        btn.textContent = 'Verify & Sign In';
-        if (res.devCode) {
-          App.toast(`Test Mode Code: ${res.devCode}`, 'info');
-          document.getElementById('waCodeInput').value = res.devCode;
-        } else {
-          App.toast(res.message || 'Code sent to WhatsApp!', 'success');
-        }
-      } catch (e) {
-        err.textContent = e.message || 'Could not send WhatsApp code.';
-        err.style.display = 'block';
-        btn.textContent = 'Send WhatsApp Code';
-      } finally {
-        btn.disabled = false;
-      }
-    } else {
-      const code = document.getElementById('waCodeInput').value.trim();
-      if (!code || code.length < 6) { err.textContent = 'Enter the 6-digit code.'; err.style.display = 'block'; return; }
-      btn.disabled = true;
-      btn.textContent = 'Verifying...';
-      try {
-        const data = await DB.verifyWhatsAppOtp(normalizedWaPhone, code);
-        App.currentUser = data.user;
-        if (data.isNewUser) {
-          await startNewSocialSubscription(data.user);
-        } else {
-          App.route();
-        }
-      } catch (e) {
-        err.textContent = e.message || 'Invalid code.';
-        err.style.display = 'block';
-        btn.textContent = 'Verify & Sign In';
-      } finally {
-        btn.disabled = false;
-      }
+  window.sendWaOtpCode = async () => {
+    const phone = document.getElementById('waPhoneInput').value.trim();
+    const btn = document.getElementById('waSendBtn');
+    const errEl = document.getElementById('waModalError');
+    errEl.style.display = 'none';
+    if (!phone) {
+      errEl.textContent = 'Enter your WhatsApp phone number (e.g. +675 7XXX XXXX).';
+      errEl.style.display = 'block';
+      return;
     }
-  };
-
-  window.doLogin = async function() {
-    const email = document.getElementById('loginEmail').value.trim();
-    const pw = document.getElementById('loginPassword').value;
-    const err = document.getElementById('loginError');
-    const btn = document.getElementById('loginSubmitBtn');
-    err.style.display = 'none';
-    if (!email || !pw) { err.textContent = 'Please fill in all fields.'; err.style.display = 'block'; return; }
-
     btn.disabled = true;
-    btn.textContent = 'Signing in...';
-    const result = await App.login(email, pw);
-    btn.disabled = false;
-    btn.textContent = 'Sign in with Email';
-
-    if (!result.ok) { err.textContent = result.error; err.style.display = 'block'; }
-  };
-  document.addEventListener('keydown', function kd(e) {
-    if (e.key === 'Enter' && document.getElementById('loginEmail')) {
-      doLogin();
-      document.removeEventListener('keydown', kd);
+    btn.textContent = 'Sending code...';
+    try {
+      const res = await DB.sendWhatsAppOtp(phone);
+      document.getElementById('waStep1').style.display = 'none';
+      document.getElementById('waStep2').style.display = 'block';
+      document.getElementById('waSentPhoneLabel').textContent = res.phone;
+      if (res.devCode) {
+        const hint = document.getElementById('waDevHint');
+        hint.textContent = `Test Mode Code: ${res.devCode}`;
+        hint.style.display = 'block';
+      }
+      App.toast(res.message || 'Verification code sent!', 'success');
+    } catch (err) {
+      errEl.textContent = err.message || 'Failed to send code.';
+      errEl.style.display = 'block';
+    } finally {
+      btn.disabled = false;
+      btn.textContent = 'Send WhatsApp Code';
     }
-  });
-};
+  };
 
-// ─── REGISTER ─────────────────────────────────────────────────────────────────
-function registerPage(role) {
-  const isDriver = role === 'driver';
-  const color = isDriver ? 'driver' : 'primary';
-  const prices = isDriver ? { monthly: 15, annual: 150 } : { monthly: 5, annual: 50 };
+  window.verifyWaOtpCode = async () => {
+    const phone = document.getElementById('waSentPhoneLabel').textContent;
+    const code = document.getElementById('waCodeInput').value.trim();
+    const name = document.getElementById('waNameInput').value.trim();
+    const btn = document.getElementById('waVerifyBtn');
+    const errEl = document.getElementById('waModalError');
+    errEl.style.display = 'none';
+
+    if (!code || code.length < 6) {
+      errEl.textContent = 'Please enter the 6-digit code.';
+      errEl.style.display = 'block';
+      return;
+    }
+    btn.disabled = true;
+    btn.textContent = 'Verifying...';
+    try {
+      const roleEl = document.querySelector('.role-tab.active');
+      const role = roleEl ? roleEl.dataset.role : defaultRole;
+      const townEl = document.getElementById('regTown');
+      const town = townEl ? townEl.value : 'Buka Town';
+      const res = await DB.verifyWhatsAppOtp(phone, code, { name, role, town });
+      App.currentUser = res.user;
+      window.closeWhatsAppModal();
+      App.toast('Signed in with WhatsApp!', 'success');
+      App.route();
+    } catch (err) {
+      errEl.textContent = err.message || 'Invalid verification code.';
+      errEl.style.display = 'block';
+    } finally {
+      btn.disabled = false;
+      btn.textContent = 'Verify & Continue';
+    }
+  };
+}
+
+function renderSocialAuthSection() {
   return `
-  <div class="auth-shell">
-    <div class="auth-card auth-card--wide">
-      <a href="#" data-nav="home" class="back-link">← Back</a>
-      <div class="auth-logo">buka<span>ride</span></div>
-      <h2 class="auth-title">Create ${isDriver ? 'Driver' : 'Passenger'} Account</h2>
-      <p class="auth-sub">${isDriver ? 'Register your taxi and start accepting rides.' : 'Get unlimited rides in Buka & Arawa.'}</p>
+    <div style="margin-top:1.1rem;">
+      <div style="display:flex;align-items:center;gap:0.65rem;margin-bottom:0.85rem;color:var(--muted);font-size:0.8rem;">
+        <div style="flex:1;height:1px;background:var(--border);"></div>
+        <span>OR CONTINUE WITH</span>
+        <div style="flex:1;height:1px;background:var(--border);"></div>
+      </div>
 
-      <div class="form-row">
-        <div class="form-group">
-          <label>Full name</label>
-          <input type="text" id="regName" placeholder="e.g. Maria Toroama" />
+      <div style="display:flex;flex-direction:column;gap:0.6rem;align-items:center;">
+        <div id="googleBtnContainer" style="width:100%;display:flex;justify-content:center;"></div>
+        <button type="button" id="googleFallbackBtn" onclick="triggerGoogleFallback()" class="btn btn-outline btn-block" style="display:none;align-items:center;justify-content:center;gap:0.5rem;background:#fff;">
+          <span style="font-weight:800;color:#4285F4;">G</span> Continue with Gmail / Google
+        </button>
+
+        <button type="button" onclick="triggerFacebookLogin()" class="btn btn-block" style="background:#1877F2;color:#fff;border:none;display:flex;align-items:center;justify-content:center;gap:0.5rem;font-weight:600;">
+          <span style="font-weight:800;font-size:1.05rem;">f</span> Continue with Facebook
+        </button>
+
+        <button type="button" onclick="openWhatsAppModal()" class="btn btn-block" style="background:#25D366;color:#fff;border:none;display:flex;align-items:center;justify-content:center;gap:0.5rem;font-weight:600;">
+          <span>💬</span> Continue with WhatsApp
+        </button>
+      </div>
+    </div>
+
+    <!-- WhatsApp OTP Modal -->
+    <div id="whatsappAuthModal" style="display:none;position:fixed;inset:0;background:rgba(15,23,42,0.55);z-index:9999;align-items:center;justify-content:center;padding:1rem;">
+      <div style="background:#fff;border-radius:16px;max-width:380px;width:100%;padding:1.5rem;box-shadow:0 20px 40px rgba(0,0,0,0.2);">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:0.75rem;">
+          <h3 style="margin:0;font-size:1.1rem;">💬 WhatsApp Sign-In</h3>
+          <button type="button" onclick="closeWhatsAppModal()" style="background:none;border:none;font-size:1.3rem;cursor:pointer;color:var(--muted);">✕</button>
         </div>
-        <div class="form-group">
-          <label>Phone number</label>
-          <input type="tel" id="regPhone" placeholder="+675 7XXX XXXX" />
+        <div id="waModalError" class="alert alert-error" style="display:none;margin-bottom:0.75rem;"></div>
+
+        <div id="waStep1">
+          <p style="font-size:0.85rem;color:var(--muted);margin-bottom:0.85rem;">
+            Enter your WhatsApp phone number. We will send you a 6-digit login code.
+          </p>
+          <div class="form-group">
+            <label>WhatsApp Phone Number</label>
+            <input type="tel" id="waPhoneInput" placeholder="+675 7XXX XXXX" />
+          </div>
+          <button type="button" id="waSendBtn" onclick="sendWaOtpCode()" class="btn btn-primary btn-block" style="background:#25D366;border-color:#25D366;">
+            Send WhatsApp Code
+          </button>
+        </div>
+
+        <div id="waStep2" style="display:none;">
+          <p style="font-size:0.85rem;color:var(--muted);margin-bottom:0.65rem;">
+            Enter the 6-digit code sent to <strong id="waSentPhoneLabel"></strong>
+          </p>
+          <div id="waDevHint" style="display:none;background:#fef3c7;color:#92400e;padding:0.45rem 0.65rem;border-radius:8px;font-size:0.82rem;font-weight:700;margin-bottom:0.65rem;"></div>
+          <div class="form-group">
+            <label>6-Digit Code</label>
+            <input type="text" id="waCodeInput" maxlength="6" placeholder="123456" style="letter-spacing:4px;font-weight:700;text-align:center;" />
+          </div>
+          <div class="form-group">
+            <label>Your Name (for new accounts)</label>
+            <input type="text" id="waNameInput" placeholder="Full Name" />
+          </div>
+          <button type="button" id="waVerifyBtn" onclick="verifyWaOtpCode()" class="btn btn-primary btn-block">
+            Verify &amp; Continue
+          </button>
         </div>
       </div>
-      <div class="form-row">
+    </div>
+  `;
+}
+
+// ============================================================================
+// NAVBAR
+// ============================================================================
+function renderNav(user) {
+  if (!user) {
+    return `
+      <nav class="navbar">
+        <a href="#" class="brand" data-nav="home">
+          <span class="brand-name">bukaride</span>
+        </a>
+        <div class="nav-links">
+          <a href="#" class="nav-link" data-nav="pricing">Pricing</a>
+          <a href="#" class="nav-link" data-nav="how">How it Works</a>
+          <a href="#" class="btn btn-outline btn-sm" data-nav="login">Sign in</a>
+          <a href="#" class="btn btn-primary btn-sm" data-nav="register">Get Started</a>
+        </div>
+        <button class="nav-burger" id="burgerBtn" onclick="toggleMobileNav()">☰</button>
+      </nav>
+      <div class="mobile-menu" id="mobileMenu">
+        <a href="#" data-nav="pricing" onclick="toggleMobileNav()">Pricing</a>
+        <a href="#" data-nav="how" onclick="toggleMobileNav()">How it Works</a>
+        <a href="#" data-nav="login" onclick="toggleMobileNav()">Sign in</a>
+        <a href="#" data-nav="register" onclick="toggleMobileNav()">Get Started</a>
+      </div>`;
+  }
+  return `
+    <nav class="navbar">
+      <a href="#" class="brand" data-nav="home">
+        <span class="brand-name">bukaride</span>
+      </a>
+      <div class="nav-links">
+        <span class="nav-user">${user.name}</span>
+        <button class="btn btn-outline btn-sm" data-logout>Sign out</button>
+      </div>
+    </nav>`;
+}
+
+function toggleMobileNav() {
+  const m = document.getElementById('mobileMenu');
+  if (m) m.classList.toggle('open');
+}
+
+// ============================================================================
+// HOME PAGE
+// ============================================================================
+Pages['home'] = function(user) {
+  return `
+    ${renderNav(user)}
+    <section class="hero">
+      <div class="hero-content">
+        <div class="hero-pill">Autonomous Region of Bougainville</div>
+        <h1 class="hero-title">Your ride across<br><span class="accent">Buka &amp; Arawa.</span></h1>
+        <p class="hero-sub">Simple monthly subscriptions for passengers and drivers. Subscribe once, ride unlimited — zero per-trip fees.</p>
+        <div class="hero-cta">
+          <button class="btn btn-primary btn-lg" data-nav="register">Start Riding →</button>
+          <button class="btn btn-outline btn-lg" onclick="App.navigate('register', {role:'driver'})">Drive with Us</button>
+        </div>
+        <div class="hero-stats">
+          <div class="stat"><span class="stat-num">PGK 15</span><span class="stat-lbl">Passenger / month</span></div>
+          <div class="stat-div"></div>
+          <div class="stat"><span class="stat-num">PGK 150</span><span class="stat-lbl">Driver / month</span></div>
+          <div class="stat-div"></div>
+          <div class="stat"><span class="stat-num">2 Towns</span><span class="stat-lbl">Buka &amp; Arawa</span></div>
+        </div>
+      </div>
+      <div class="hero-visual">
+        <div class="phone-card">
+          <div class="pc-header">
+            <span class="pc-dot green"></span><span class="pc-title">BukaRide Live</span>
+            <span class="pc-badge">Active</span>
+          </div>
+          <div class="pc-route">
+            <div class="pc-stop"><span class="stop-dot from"></span><div><div class="stop-lbl">PICKUP</div><div class="stop-val">Buka Town Market</div></div></div>
+            <div class="pc-line"></div>
+            <div class="pc-stop"><span class="stop-dot to"></span><div><div class="stop-lbl">DESTINATION</div><div class="stop-val">Hutjena Secondary</div></div></div>
+          </div>
+          <div class="pc-driver">
+            <div class="driver-avatar">JT</div>
+            <div class="driver-info">
+              <div class="driver-name">John Taniu</div>
+              <div class="driver-car">Toyota Hilux · BKA-412</div>
+            </div>
+            <div class="driver-eta">3 min</div>
+          </div>
+          <div class="pc-footer">Covered by Monthly Plan · PGK 0 trip fee</div>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" id="how-section">
+      <div class="container">
+        <div class="section-tag">HOW IT WORKS</div>
+        <h2 class="section-title">Up and running in minutes</h2>
+        <div class="steps-grid">
+          <div class="step-card">
+            <div class="step-num">01</div>
+            <h3>Create Your Account</h3>
+            <p>Sign up as a passenger or driver with your phone number and town — Buka or Arawa.</p>
+          </div>
+          <div class="step-card">
+            <div class="step-num">02</div>
+            <h3>Pay via Bank Transfer</h3>
+            <p>Transfer your subscription to BukaRide's BSP account using your unique reference code.</p>
+          </div>
+          <div class="step-card">
+            <div class="step-num">03</div>
+            <h3>Upload Payment Proof</h3>
+            <p>Snap a photo or screenshot of your bank receipt and upload it directly in the app.</p>
+          </div>
+          <div class="step-card">
+            <div class="step-num">04</div>
+            <h3>Ride or Drive Unlimited</h3>
+            <p>Once approved by our team, request rides or go online to accept passengers immediately.</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="section section-alt">
+      <div class="container">
+        <div class="section-tag">SIMPLE PRICING</div>
+        <h2 class="section-title">No surge pricing. No hidden cuts.</h2>
+        <div class="pricing-grid">
+          <div class="price-card">
+            <div class="price-role">Passenger</div>
+            <div class="price-amount">PGK 15<span>/month</span></div>
+            <div class="price-alt">or PGK 150/year (save PGK 30)</div>
+            <ul class="price-list">
+              <li>✓ Unlimited ride requests</li>
+              <li>✓ Buka Town &amp; Arawa Town coverage</li>
+              <li>✓ Verified drivers only</li>
+              <li>✓ Direct driver contact</li>
+            </ul>
+            <button class="btn btn-primary btn-block" onclick="App.navigate('register',{role:'passenger'})">Subscribe as Passenger</button>
+          </div>
+          <div class="price-card featured">
+            <div class="featured-tag">FOR DRIVERS</div>
+            <div class="price-role">Driver</div>
+            <div class="price-amount">PGK 150<span>/month</span></div>
+            <div class="price-alt">or PGK 1,500/year (save PGK 300)</div>
+            <ul class="price-list">
+              <li>✓ Keep 100% of passenger fares</li>
+              <li>✓ Real-time ride request alerts</li>
+              <li>✓ Go online / offline anytime</li>
+              <li>✓ Verified driver badge</li>
+            </ul>
+            <button class="btn btn-primary btn-block" onclick="App.navigate('register',{role:'driver'})">Subscribe as Driver</button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <footer class="footer">
+      <div class="container footer-inner">
+        <div>
+          <span class="brand-name" style="color:#fff">bukaride</span>
+          <p class="footer-sub">Connecting Buka Town &amp; Arawa Town, Autonomous Region of Bougainville.</p>
+        </div>
+        <div class="footer-links">
+          <a href="#" data-nav="pricing">Pricing</a>
+          <a href="#" data-nav="how">How it Works</a>
+          <a href="#" data-nav="login">Sign in</a>
+          <a href="#" data-nav="register">Register</a>
+        </div>
+      </div>
+    </footer>`;
+};
+
+// ============================================================================
+// PRICING & HOW PAGES
+// ============================================================================
+Pages['pricing'] = function(user) {
+  return `
+    ${renderNav(user)}
+    <section class="section" style="padding-top:3rem">
+      <div class="container">
+        <div class="section-tag">TRANSPARENT SUBSCRIPTIONS</div>
+        <h2 class="section-title">One flat fee. Unlimited trips.</h2>
+        <p class="section-sub">Pay monthly or save 2 months free with an annual subscription via BSP Bank Transfer.</p>
+        <div class="pricing-grid">
+          <div class="price-card">
+            <div class="price-role">Passenger Plan</div>
+            <div class="price-amount">PGK 15<span>/month</span></div>
+            <div class="price-alt">Annual: PGK 150/year (2 months free)</div>
+            <ul class="price-list">
+              <li>✓ Unlimited ride requests</li>
+              <li>✓ Buka Town &amp; Arawa Town</li>
+              <li>✓ Verified local drivers</li>
+              <li>✓ Ride history &amp; receipts</li>
+            </ul>
+            <button class="btn btn-primary btn-block" onclick="App.navigate('register',{role:'passenger'})">Get Passenger Plan</button>
+          </div>
+          <div class="price-card featured">
+            <div class="featured-tag">DRIVER PLAN</div>
+            <div class="price-role">Driver Plan</div>
+            <div class="price-amount">PGK 150<span>/month</span></div>
+            <div class="price-alt">Annual: PGK 1,500/year (2 months free)</div>
+            <ul class="price-list">
+              <li>✓ 0% commission — keep every kina</li>
+              <li>✓ Instant passenger ride alerts</li>
+              <li>✓ Toggle online/offline freely</li>
+              <li>✓ Official BukaRide driver listing</li>
+            </ul>
+            <button class="btn btn-primary btn-block" onclick="App.navigate('register',{role:'driver'})">Get Driver Plan</button>
+          </div>
+        </div>
+        <div class="bank-info-box">
+          <h3>BSP Bank Transfer Details</h3>
+          <div class="bank-grid">
+            <div><span class="bi-lbl">Bank</span><span class="bi-val">Bank South Pacific (BSP)</span></div>
+            <div><span class="bi-lbl">Account Name</span><span class="bi-val">BukaRide Services PNG</span></div>
+            <div><span class="bi-lbl">Account Number</span><span class="bi-val">7014 8823 91</span></div>
+            <div><span class="bi-lbl">Branch</span><span class="bi-val">Buka Branch</span></div>
+          </div>
+          <p class="bi-note">Always include your unique BukaRide Reference Code (generated at registration) in the transfer description so we can verify your payment fast.</p>
+        </div>
+      </div>
+    </section>`;
+};
+
+Pages['how'] = function(user) {
+  return `
+    ${renderNav(user)}
+    <section class="section" style="padding-top:3rem">
+      <div class="container">
+        <div class="section-tag">STEP-BY-STEP GUIDE</div>
+        <h2 class="section-title">How BukaRide Works</h2>
+        <div class="steps-grid">
+          <div class="step-card"><div class="step-num">01</div><h3>Register Online</h3><p>Choose Passenger or Driver, enter your name, PNG phone number, town (Buka or Arawa), and plan.</p></div>
+          <div class="step-card"><div class="step-num">02</div><h3>Get Your Reference Code</h3><p>The app generates a unique payment code (e.g. BKR-P-4821). Use this as your BSP transfer reference.</p></div>
+          <div class="step-card"><div class="step-num">03</div><h3>Transfer &amp; Upload Receipt</h3><p>Pay via BSP mobile banking, ATM, or branch deposit, then upload your receipt screenshot in the app.</p></div>
+          <div class="step-card"><div class="step-num">04</div><h3>Account Activated</h3><p>Our admin reviews your receipt and activates your account — usually within a few hours.</p></div>
+        </div>
+        <div style="text-align:center;margin-top:2.5rem">
+          <button class="btn btn-primary btn-lg" data-nav="register">Create Your Account Now →</button>
+        </div>
+      </div>
+    </section>`;
+};
+
+// ============================================================================
+// LOGIN PAGE
+// ============================================================================
+Pages['login'] = function() {
+  return `
+    ${renderNav(null)}
+    <div class="auth-wrap">
+      <div class="auth-card">
+        <h2>Welcome back</h2>
+        <p class="auth-sub">Sign in to your BukaRide account</p>
+        <div id="loginError" class="alert alert-error" style="display:none"></div>
         <div class="form-group">
           <label>Email address</label>
-          <input type="email" id="regEmail" placeholder="you@example.com" />
+          <input type="email" id="loginEmail" placeholder="you@example.com" />
         </div>
         <div class="form-group">
           <label>Password</label>
-          <input type="password" id="regPassword" placeholder="Minimum 8 characters" />
+          <input type="password" id="loginPass" placeholder="••••••••" />
         </div>
+        <button class="btn btn-primary btn-block" id="loginBtn" onclick="doLogin()">Sign in</button>
+        ${renderSocialAuthSection()}
+        <p class="auth-footer">Don't have an account? <a href="#" data-nav="register">Register here</a></p>
       </div>
-      ${isDriver ? `
-      <div class="form-row">
-        <div class="form-group">
-          <label>Vehicle / plate number</label>
-          <input type="text" id="regVehicle" placeholder="e.g. PNG 1234" />
-        </div>
-        <div class="form-group">
-          <label>Vehicle make</label>
-          <input type="text" id="regMake" placeholder="e.g. Toyota Hiace" />
-        </div>
-      </div>` : ''}
-      <div class="form-group">
-        <label>Town</label>
-        <select id="regTown">
-          <option value="">Select your town</option>
-          <option>Buka Town</option>
-          <option>Arawa Town</option>
-        </select>
-      </div>
+    </div>`;
+};
 
-      <div class="form-group">
-        <label>Subscription plan</label>
-        <div class="plan-picker">
-          <div class="plan-opt plan-opt--selected" id="planMonthly" onclick="selectPlan('monthly')">
-            <div class="plan-price">USD $${prices.monthly}</div>
-            <div class="plan-name">Monthly</div>
-          </div>
-          <div class="plan-opt" id="planAnnual" onclick="selectPlan('annual')">
-            <div class="plan-price">USD $${prices.annual}</div>
-            <div class="plan-name">Annual <span class="plan-save">Save 17%</span></div>
-          </div>
-        </div>
-      </div>
+Pages['login_init'] = function() {
+  initSocialAuthUI('passenger');
+  const passEl = document.getElementById('loginPass');
+  if (passEl) {
+    passEl.addEventListener('keydown', e => { if (e.key === 'Enter') doLogin(); });
+  }
+};
 
-      <div id="regError" class="form-error" style="display:none"></div>
-      <button class="btn btn-${color} btn-block" id="regSubmitBtn" onclick="doRegister('${role}')">Continue to Payment →</button>
-      <p class="auth-footer">Already have an account? <a href="#" data-nav="login">Sign in</a></p>
-    </div>
-  </div>`;
+async function doLogin() {
+  const email = document.getElementById('loginEmail').value.trim();
+  const pass = document.getElementById('loginPass').value;
+  const errEl = document.getElementById('loginError');
+  const btn = document.getElementById('loginBtn');
+  errEl.style.display = 'none';
+
+  if (!email || !pass) {
+    errEl.textContent = 'Please enter your email and password.';
+    errEl.style.display = 'block';
+    return;
+  }
+
+  btn.disabled = true;
+  btn.textContent = 'Signing in...';
+
+  const res = await App.login(email, pass);
+  if (!res.ok) {
+    btn.disabled = false;
+    btn.textContent = 'Sign in';
+    errEl.textContent = res.error;
+    errEl.style.display = 'block';
+  }
 }
 
-Pages['register-passenger'] = function() { return registerPage('passenger'); };
-Pages['register-driver'] = function() { return registerPage('driver'); };
-
-function registerInit() {
-  window._selectedPlan = 'monthly';
-  window.selectPlan = function(plan) {
-    window._selectedPlan = plan;
-    document.getElementById('planMonthly').classList.toggle('plan-opt--selected', plan === 'monthly');
-    document.getElementById('planAnnual').classList.toggle('plan-opt--selected', plan === 'annual');
-  };
-  window.doRegister = async function(role) {
-    const name = document.getElementById('regName').value.trim();
-    const phone = document.getElementById('regPhone').value.trim();
-    const email = document.getElementById('regEmail').value.trim();
-    const password = document.getElementById('regPassword').value;
-    const town = document.getElementById('regTown').value;
-    const err = document.getElementById('regError');
-    const btn = document.getElementById('regSubmitBtn');
-    err.style.display = 'none';
-
-    if (!name || !phone || !email || !password || !town) { err.textContent = 'Please fill in all required fields.'; err.style.display = 'block'; return; }
-    if (password.length < 8) { err.textContent = 'Password must be at least 8 characters.'; err.style.display = 'block'; return; }
-
-    const vehicle = document.getElementById('regVehicle') ? document.getElementById('regVehicle').value.trim() : '';
-    const make = document.getElementById('regMake') ? document.getElementById('regMake').value.trim() : '';
-    const prices = role === 'driver' ? { monthly: 15, annual: 150 } : { monthly: 5, annual: 50 };
-    const amount = prices[window._selectedPlan];
-    const refCode = App.genRef(role);
-
-    btn.disabled = true;
-    btn.textContent = 'Creating account...';
-
-    try {
-      const data = await DB.register({
-        name, phone, email, password, town, role,
-        vehicle, make, plan: window._selectedPlan, amount, refCode
-      });
-      App.currentUser = data.user;
-      App.navigate('payment', { user: data.user, payment: data.payment });
-    } catch (e) {
-      err.textContent = e.message || 'Registration failed.';
-      err.style.display = 'block';
-    } finally {
-      btn.disabled = false;
-      btn.textContent = 'Continue to Payment →';
-    }
-  };
-}
-
-Pages['register-passenger_init'] = registerInit;
-Pages['register-driver_init'] = registerInit;
-
-// ─── PAYMENT ──────────────────────────────────────────────────────────────────
-Pages['payment'] = function() {
-  const data = App._navData || {};
-  const pay = data.payment || {};
-  const user = data.user || App.currentUser || {};
+// ============================================================================
+// REGISTER + SUBSCRIPTION PAYMENT FLOW
+// ============================================================================
+Pages['register'] = function() {
+  const preRole = (App._navData && App._navData.role) || 'passenger';
   return `
-  <div class="auth-shell">
-    <div class="auth-card auth-card--wide">
-      <div class="auth-logo">buka<span>ride</span></div>
-      <h2 class="auth-title">Bank Transfer Payment</h2>
-      <p class="auth-sub">Transfer your subscription fee to the account below, then upload your proof of payment.</p>
+    ${renderNav(null)}
+    <div class="auth-wrap">
+      <div class="auth-card auth-card-wide">
+        <h2>Create your account</h2>
+        <p class="auth-sub">Step 1 of 2 — Your details &amp; subscription plan</p>
+        <div id="regError" class="alert alert-error" style="display:none"></div>
 
-      <div class="bank-box">
-        <div class="bank-box__title">BSP Bank Transfer Details</div>
-        <div class="bank-row"><span>Bank</span><strong>Bank South Pacific (BSP)</strong></div>
-        <div class="bank-row"><span>Account name</span><strong>BukaRide Ltd.</strong></div>
-        <div class="bank-row"><span>Account number</span><strong>1000 2345 6789</strong></div>
-        <div class="bank-row"><span>Currency</span><strong>USD</strong></div>
-        <div class="bank-row"><span>Amount</span><strong class="accent-text">USD $${pay.amount || '—'}</strong></div>
-        <div class="bank-row"><span>Reference code</span><strong class="accent-text">${pay.refCode || '—'}</strong></div>
-      </div>
-
-      <div class="info-box">
-        <strong>⚠ Important:</strong> You must include your reference code <strong>${pay.refCode || ''}</strong> in the transfer description so we can match your payment.
-      </div>
-
-      <div class="form-group">
-        <label>Upload proof of payment</label>
-        <div class="upload-zone" id="uploadZone" onclick="triggerUpload()">
-          <div class="upload-icon">↑</div>
-          <p>Tap to attach screenshot or photo</p>
-          <p class="upload-sub">JPG, PNG or PDF accepted (Max 5MB)</p>
-          <div class="upload-filename" id="uploadFilename" style="display:none"></div>
+        <div class="role-tabs">
+          <button type="button" class="role-tab ${preRole==='passenger'?'active':''}" data-role="passenger" onclick="selectRole('passenger')">🧑 Passenger</button>
+          <button type="button" class="role-tab ${preRole==='driver'?'active':''}" data-role="driver" onclick="selectRole('driver')">🚕 Driver</button>
         </div>
-        <input type="file" id="fileInput" accept="image/*,.pdf" style="display:none" onchange="handleFile(this)" />
-      </div>
 
-      <div id="payError" class="form-error" style="display:none"></div>
-      <button class="btn btn-primary btn-block" id="paySubmitBtn" onclick="submitPayment('${pay.id || ''}', '${user.id || ''}')">Submit for Review</button>
-      <p class="auth-footer">Need help? WhatsApp us: <strong>+675 7000 0000</strong></p>
-    </div>
-  </div>`;
-};
-
-Pages['payment_init'] = function() {
-  window._uploadedFile = null;
-  window.triggerUpload = function() { document.getElementById('fileInput').click(); };
-  window.handleFile = function(input) {
-    if (input.files && input.files[0]) {
-      window._uploadedFile = input.files[0];
-      const fn = document.getElementById('uploadFilename');
-      fn.textContent = '✓ ' + input.files[0].name;
-      fn.style.display = 'block';
-      document.getElementById('uploadZone').classList.add('upload-zone--done');
-    }
-  };
-  window.submitPayment = async function(payId, userId) {
-    const err = document.getElementById('payError');
-    const btn = document.getElementById('paySubmitBtn');
-    err.style.display = 'none';
-    if (!window._uploadedFile) {
-      err.textContent = 'Please upload your proof of payment before submitting.';
-      err.style.display = 'block';
-      return;
-    }
-
-    btn.disabled = true;
-    btn.textContent = 'Uploading receipt...';
-    try {
-      if (payId) {
-        await DB.uploadPaymentProof(payId, window._uploadedFile);
-      }
-      App.navigate('pending-approval', { payId, userId });
-    } catch (e) {
-      err.textContent = e.message || 'Failed to upload receipt.';
-      err.style.display = 'block';
-    } finally {
-      btn.disabled = false;
-      btn.textContent = 'Submit for Review';
-    }
-  };
-};
-
-// ─── PENDING APPROVAL ─────────────────────────────────────────────────────────
-Pages['pending-approval'] = function(user) {
-  const u = user || App.currentUser || {};
-  return `
-  <div class="auth-shell">
-    <div class="auth-card" style="text-align:center">
-      <div class="auth-logo">buka<span>ride</span></div>
-      <div class="pending-icon">⏳</div>
-      <h2 class="auth-title">Payment under review</h2>
-      <p class="auth-sub">Our team will verify your bank transfer within <strong>2–4 hours</strong> during business hours (Mon–Fri, 8am–5pm PNGT).</p>
-      <p class="auth-sub">You'll receive an <strong>SMS notification</strong> once your account is activated.</p>
-      ${u.id ? `
-      <div class="bank-box" style="text-align:left;margin:1.5rem 0">
-        <div class="bank-row"><span>Name</span><strong>${u.name}</strong></div>
-        <div class="bank-row"><span>Role</span><strong style="text-transform:capitalize">${u.role}</strong></div>
-        <div class="bank-row"><span>Town</span><strong>${u.town}</strong></div>
-        <div class="bank-row"><span>Status</span><strong style="color:var(--amber)">Pending verification</strong></div>
-      </div>` : ''}
-      <p style="font-size:0.85rem;color:var(--muted);margin-bottom:1rem;">Questions? WhatsApp: <strong>+675 7000 0000</strong></p>
-      <button class="btn btn-outline btn-block" data-logout>Sign out</button>
-    </div>
-  </div>`;
-};
-
-// ─── PASSENGER DASHBOARD ──────────────────────────────────────────────────────
-Pages['passenger-dashboard'] = function(user) {
-  const u = user || {};
-  const daysLeft = App.daysUntil(u.subscriptionExpiry);
-
-  return `
-  <div class="dashboard">
-    <header class="dash-header">
-      <div class="dash-logo">buka<span>ride</span></div>
-      <div class="dash-user">
-        <span class="dash-name">${u.name || 'Passenger'}</span>
-        <button class="btn btn-sm btn-ghost" data-logout>Sign out</button>
-      </div>
-    </header>
-
-    <div class="dash-body">
-      <div class="dash-sidebar">
-        <nav class="side-nav">
-          <a href="#" class="side-link active" onclick="showDashTab('home',this)">🏠 Home</a>
-          <a href="#" class="side-link" onclick="showDashTab('history',this)">📋 Ride History</a>
-          <a href="#" class="side-link" onclick="showDashTab('profile',this)">👤 Profile</a>
-          <a href="#" class="side-link" onclick="showDashTab('renew',this)">🔄 Renew Subscription</a>
-        </nav>
-        <div class="sub-status-box">
-          <div class="ssb-plan">${u.subscriptionPlan === 'annual' ? 'Annual' : 'Monthly'} plan</div>
-          <div class="ssb-days ${daysLeft < 7 ? 'ssb-days--warn' : ''}">${daysLeft} days left</div>
-          <div class="ssb-expiry">Expires ${App.formatDate(u.subscriptionExpiry)}</div>
-        </div>
-      </div>
-
-      <div class="dash-content">
-        <!-- HOME TAB -->
-        <div id="tab-home" class="tab-panel active">
-          <div class="dash-greeting">
-            <h1>Good day, ${(u.name || '').split(' ')[0]}! 👋</h1>
-            <p id="onlineDriversStatus">Checking nearby drivers...</p>
+        <div class="form-row">
+          <div class="form-group">
+            <label>Full Name *</label>
+            <input type="text" id="regName" placeholder="e.g. Mary Kila" />
           </div>
+          <div class="form-group">
+            <label>Phone Number (PNG) *</label>
+            <input type="tel" id="regPhone" placeholder="+675 7XXX XXXX" />
+          </div>
+        </div>
 
-          <!-- REQUEST FORM (Shown when passenger has no active trip) -->
-          <div class="ride-request-card" id="rideRequestFormCard">
-            <h3>Request a Ride</h3>
-            <div class="loc-fields">
-              <div class="loc-field" style="display:flex;align-items:center;gap:0.4rem;">
-                <span class="loc-dot loc-dot--green"></span>
-                <input type="text" id="rideFrom" placeholder="Detecting your GPS location..." value="${u.town || ''}" style="flex:1;" />
-                <button type="button" id="detectGpsBtn" title="Use current GPS location" onclick="detectPassengerGps(true)" style="background:none;border:1px solid var(--border);border-radius:6px;padding:0.25rem 0.45rem;cursor:pointer;font-size:0.85rem;">🎯</button>
-              </div>
-              <div class="loc-separator"></div>
-              <div class="loc-field">
-                <span class="loc-dot loc-dot--red"></span>
-                <input type="text" id="rideTo" placeholder="Where to?" />
-              </div>
+        <div class="form-row">
+          <div class="form-group">
+            <label>Email Address *</label>
+            <input type="email" id="regEmail" placeholder="you@example.com" />
+          </div>
+          <div class="form-group">
+            <label>Town *</label>
+            <select id="regTown">
+              <option value="Buka Town">Buka Town</option>
+              <option value="Arawa Town">Arawa Town</option>
+            </select>
+          </div>
+        </div>
+
+        <div id="driverFields" style="display:${preRole==='driver'?'block':'none'}">
+          <div class="form-row">
+            <div class="form-group">
+              <label>Vehicle Plate Number *</label>
+              <input type="text" id="regPlate" placeholder="e.g. BKA-101" />
             </div>
-            <div id="gpsStatusHint" style="font-size:0.78rem;color:var(--muted);margin-top:0.45rem;">📡 Detecting exact GPS location...</div>
-            <div class="form-group" style="margin-top:0.85rem">
+            <div class="form-group">
+              <label>Vehicle Make &amp; Model *</label>
+              <input type="text" id="regMake" placeholder="e.g. Toyota Hilux" />
+            </div>
+          </div>
+        </div>
+
+        <div class="form-group">
+          <label>Password *</label>
+          <input type="password" id="regPass" placeholder="At least 6 characters" />
+        </div>
+
+        <div class="form-group">
+          <label>Subscription Plan *</label>
+          <div class="plan-cards" id="planCards"></div>
+        </div>
+
+        <button class="btn btn-primary btn-block" id="regBtn" onclick="doRegister()">Continue to Payment →</button>
+        ${renderSocialAuthSection()}
+        <p class="auth-footer">Already registered? <a href="#" data-nav="login">Sign in</a></p>
+      </div>
+    </div>`;
+};
+
+Pages['register_init'] = function() {
+  const preRole = (App._navData && App._navData.role) || 'passenger';
+  window._regRole = preRole;
+  window._regPlan = 'monthly';
+  renderPlanCards();
+  initSocialAuthUI(preRole);
+};
+
+function selectRole(role) {
+  window._regRole = role;
+  document.querySelectorAll('.role-tab').forEach(b => b.classList.toggle('active', b.dataset.role === role));
+  document.getElementById('driverFields').style.display = role === 'driver' ? 'block' : 'none';
+  renderPlanCards();
+}
+
+function renderPlanCards() {
+  const role = window._regRole || 'passenger';
+  const monthly = role === 'driver' ? 150 : 15;
+  const annual = role === 'driver' ? 1500 : 150;
+  const el = document.getElementById('planCards');
+  if (!el) return;
+  el.innerHTML = `
+    <div class="plan-opt ${window._regPlan==='monthly'?'selected':''}" onclick="selectPlan('monthly')">
+      <div class="po-name">Monthly</div>
+      <div class="po-price">PGK ${monthly}<span>/mo</span></div>
+      <div class="po-note">Billed every 30 days</div>
+    </div>
+    <div class="plan-opt ${window._regPlan==='annual'?'selected':''}" onclick="selectPlan('annual')">
+      <div class="po-badge">SAVE PGK ${role==='driver'?300:30}</div>
+      <div class="po-name">Annual</div>
+      <div class="po-price">PGK ${annual}<span>/yr</span></div>
+      <div class="po-note">2 months free</div>
+    </div>`;
+}
+
+function selectPlan(plan) {
+  window._regPlan = plan;
+  renderPlanCards();
+}
+
+async function doRegister() {
+  const role = window._regRole || 'passenger';
+  const plan = window._regPlan || 'monthly';
+  const name = document.getElementById('regName').value.trim();
+  const phone = document.getElementById('regPhone').value.trim();
+  const email = document.getElementById('regEmail').value.trim().toLowerCase();
+  const town = document.getElementById('regTown').value;
+  const pass = document.getElementById('regPass').value;
+  const plate = document.getElementById('regPlate') ? document.getElementById('regPlate').value.trim() : '';
+  const make = document.getElementById('regMake') ? document.getElementById('regMake').value.trim() : '';
+  const errEl = document.getElementById('regError');
+  const btn = document.getElementById('regBtn');
+  errEl.style.display = 'none';
+
+  if (!name || !phone || !email || !pass) {
+    errEl.textContent = 'Please fill in all required fields.';
+    errEl.style.display = 'block';
+    return;
+  }
+  if (pass.length < 6) {
+    errEl.textContent = 'Password must be at least 6 characters.';
+    errEl.style.display = 'block';
+    return;
+  }
+  if (role === 'driver' && (!plate || !make)) {
+    errEl.textContent = 'Please enter your vehicle plate number and make/model.';
+    errEl.style.display = 'block';
+    return;
+  }
+
+  const amount = role === 'driver' ? (plan === 'annual' ? 1500 : 150) : (plan === 'annual' ? 150 : 15);
+  const refCode = App.genRef(role);
+
+  btn.disabled = true;
+  btn.textContent = 'Creating account...';
+
+  try {
+    const res = await DB.register({
+      name,
+      email,
+      phone,
+      password: pass,
+      role,
+      town,
+      vehicle: role === 'driver' ? plate : null,
+      make: role === 'driver' ? make : null,
+      plan,
+      amount,
+      refCode
+    });
+
+    App.currentUser = res.user;
+    App.navigate('payment-proof', { paymentId: res.payment ? res.payment.id : null, refCode, amount, plan });
+  } catch (err) {
+    btn.disabled = false;
+    btn.textContent = 'Continue to Payment →';
+    errEl.textContent = err.message || 'Registration failed.';
+    errEl.style.display = 'block';
+  }
+}
+
+// ============================================================================
+// PAYMENT & PROOF UPLOAD PAGE
+// ============================================================================
+Pages['payment-proof'] = function(user) {
+  const data = App._navData || {};
+  const role = user ? user.role : 'passenger';
+  const plan = data.plan || (user && user.subscriptionPlan) || 'monthly';
+  const amount = data.amount || (role === 'driver' ? (plan === 'annual' ? 1500 : 150) : (plan === 'annual' ? 150 : 15));
+  const refCode = data.refCode || App.genRef(role);
+  window._payData = { paymentId: data.paymentId || null, refCode, amount, plan };
+
+  return `
+    ${renderNav(user)}
+    <div class="auth-wrap">
+      <div class="auth-card auth-card-wide">
+        <div class="step-pill">Step 2 of 2 — Bank Transfer &amp; Receipt Upload</div>
+        <h2>Complete Your Subscription</h2>
+        <p class="auth-sub">Transfer <strong>PGK ${amount}</strong> to BukaRide's BSP account, then upload your receipt below.</p>
+
+        <div class="transfer-box">
+          <div class="tb-row"><span>Bank</span><strong>Bank South Pacific (BSP)</strong></div>
+          <div class="tb-row"><span>Account Name</span><strong>BukaRide Services PNG</strong></div>
+          <div class="tb-row"><span>Account Number</span><strong>7014 8823 91</strong></div>
+          <div class="tb-row"><span>Amount Due</span><strong class="accent">PGK ${amount} (${plan})</strong></div>
+          <div class="tb-row ref-row">
+            <span>Your Reference Code</span>
+            <div class="ref-copy">
+              <strong id="refCodeText">${refCode}</strong>
+              <button type="button" class="btn btn-sm btn-outline" onclick="copyRef()">Copy</button>
+            </div>
+          </div>
+        </div>
+        <p class="bi-note" style="margin-bottom:1.25rem">⚠️ You must enter <strong>${refCode}</strong> in your BSP transfer description so we can match your payment.</p>
+
+        <div id="proofError" class="alert alert-error" style="display:none"></div>
+        <div class="form-group">
+          <label>Upload Payment Receipt / Screenshot *</label>
+          <div class="upload-zone" id="uploadZone" onclick="document.getElementById('proofFile').click()">
+            <div id="uploadPreview">
+              <div class="uz-icon">📎</div>
+              <div class="uz-text">Tap to select receipt photo or screenshot</div>
+              <div class="uz-sub">JPG, PNG, or PDF (max 5MB)</div>
+            </div>
+          </div>
+          <input type="file" id="proofFile" accept="image/*,.pdf" style="display:none" onchange="handleProofFile(this)" />
+        </div>
+
+        <button class="btn btn-primary btn-block" id="proofBtn" onclick="submitProof()">Submit Payment Proof →</button>
+      </div>
+    </div>`;
+};
+
+function copyRef() {
+  const txt = document.getElementById('refCodeText').textContent;
+  navigator.clipboard && navigator.clipboard.writeText(txt);
+  App.toast('Reference code copied!', 'success');
+}
+
+function handleProofFile(input) {
+  const file = input.files[0];
+  if (!file) return;
+  if (file.size > 5 * 1024 * 1024) {
+    App.toast('File too large. Max 5MB.', 'error');
+    return;
+  }
+  window._proofFileObj = file;
+  const preview = document.getElementById('uploadPreview');
+  if (file.type.startsWith('image/')) {
+    const reader = new FileReader();
+    reader.onload = e => {
+      preview.innerHTML = `<img src="${e.target.result}" class="proof-thumb" /><div class="uz-sub">${file.name}</div>`;
+    };
+    reader.readAsDataURL(file);
+  } else {
+    preview.innerHTML = `<div class="uz-icon">📄</div><div class="uz-text">${file.name}</div>`;
+  }
+}
+
+async function submitProof() {
+  const errEl = document.getElementById('proofError');
+  const btn = document.getElementById('proofBtn');
+  errEl.style.display = 'none';
+
+  if (!window._proofFileObj) {
+    errEl.textContent = 'Please upload your bank transfer receipt or screenshot.';
+    errEl.style.display = 'block';
+    return;
+  }
+
+  btn.disabled = true;
+  btn.textContent = 'Uploading receipt...';
+
+  try {
+    const pd = window._payData;
+    let paymentId = pd.paymentId;
+
+    if (!paymentId) {
+      const created = await DB.createSubscriptionPayment({
+        refCode: pd.refCode,
+        plan: pd.plan,
+        amount: pd.amount,
+        role: App.currentUser.role,
+        town: App.currentUser.town
+      });
+      paymentId = created.payment.id;
+    }
+
+    await DB.uploadPaymentProof(paymentId, window._proofFileObj);
+    window._proofFileObj = null;
+    App.navigate('pending-approval');
+  } catch (err) {
+    btn.disabled = false;
+    btn.textContent = 'Submit Payment Proof →';
+    errEl.textContent = err.message || 'Failed to upload receipt.';
+    errEl.style.display = 'block';
+  }
+}
+
+// ============================================================================
+// PENDING APPROVAL PAGE
+// ============================================================================
+Pages['pending-approval'] = function(user) {
+  return `
+    ${renderNav(user)}
+    <div class="auth-wrap">
+      <div class="auth-card" style="text-align:center">
+        <div class="pending-icon">⏳</div>
+        <h2>Subscription Under Review</h2>
+        <p class="auth-sub">Thank you, <strong>${user ? user.name : ''}</strong>! We have received your registration and payment proof.</p>
+        <div class="pending-steps">
+          <div class="ps-item done">✓ Account created</div>
+          <div class="ps-item done">✓ Receipt uploaded</div>
+          <div class="ps-item active">⏳ Admin verification in progress</div>
+        </div>
+        <p style="font-size:0.88rem;color:var(--muted);margin:1.25rem 0">Our team verifies BSP transfers promptly. Once approved, you'll have full access to BukaRide.</p>
+        <button class="btn btn-primary btn-block" id="checkStatusBtn" onclick="checkApprovalStatus()">Check Approval Status</button>
+        <button class="btn btn-outline btn-block" style="margin-top:0.65rem" onclick="App.navigate('payment-proof')">Re-upload Receipt</button>
+      </div>
+    </div>`;
+};
+
+async function checkApprovalStatus() {
+  const btn = document.getElementById('checkStatusBtn');
+  if (btn) { btn.disabled = true; btn.textContent = 'Checking...'; }
+
+  const freshUser = await DB.refreshProfile();
+  if (btn) { btn.disabled = false; btn.textContent = 'Check Approval Status'; }
+
+  if (freshUser && freshUser.subscriptionStatus === 'active') {
+    App.currentUser = freshUser;
+    App.toast('Your subscription is active!', 'success');
+    App.route();
+  } else {
+    App.toast('Still pending admin verification.', 'error');
+  }
+}
+
+// ============================================================================
+// PASSENGER DASHBOARD (WITH AUTOMATIC GPS + EXPANDED LIVE TRACKING)
+// ============================================================================
+Pages['passenger-dashboard'] = function(user) {
+  const days = App.daysUntil(user.subscriptionExpiry);
+
+  return `
+    ${renderNav(user)}
+    <div class="dash-layout">
+      <aside class="sidebar">
+        <div class="sb-nav">
+          <button class="sb-item active" onclick="showTab('home', this)">🏠 Home</button>
+          <button class="sb-item" onclick="showTab('history', this)">📋 Ride History</button>
+          <button class="sb-item" onclick="showTab('profile', this)">👤 Profile</button>
+          <button class="sb-item" onclick="App.navigate('payment-proof')">🔄 Renew Subscription</button>
+        </div>
+        <div class="sb-sub-box">
+          <div class="ssb-plan">${(user.subscriptionPlan || 'monthly').toUpperCase()} PLAN</div>
+          <div class="ssb-days">${days} days left</div>
+          <div class="ssb-exp">Expires ${App.formatDate(user.subscriptionExpiry)}</div>
+        </div>
+      </aside>
+      <main class="dash-main">
+        <div id="tab-home">
+          <div class="dash-header">
+            <div>
+              <h2>Good day, ${user.name.split(' ')[0]}! 👋</h2>
+              <p class="online-count" id="onlineDriversLabel"><span class="pulse-dot"></span> Checking nearby drivers...</p>
+            </div>
+          </div>
+
+          <!-- Request Ride Form (Visible when no active trip is running) -->
+          <div class="ride-box" id="requestRideCard">
+            <h3>Request a Ride</h3>
+            <div class="route-inputs">
+              <div class="ri-row">
+                <span class="stop-dot from"></span>
+                <input type="text" id="rideFrom" placeholder="Detecting your exact GPS location..." />
+                <button type="button" class="btn btn-sm btn-outline" id="gpsRefreshBtn" onclick="detectPassengerGps()" title="Refresh my exact GPS location" style="padding:4px 8px;flex-shrink:0;">🎯</button>
+              </div>
+              <div id="gpsStatusHint" style="font-size:0.75rem;color:var(--green);padding:0 0.75rem 0.45rem 1.75rem;">
+                📡 Detecting exact GPS coordinates...
+              </div>
+              <div class="ri-divider"></div>
+              <div class="ri-row"><span class="stop-dot to"></span><input type="text" id="rideTo" placeholder="Where to?" /></div>
+            </div>
+            <div class="form-group" style="margin-top:0.75rem">
               <label>Town</label>
               <select id="rideTown">
-                <option ${(u.town||'').includes('Buka') ? 'selected' : ''}>Buka Town</option>
-                <option ${(u.town||'').includes('Arawa') ? 'selected' : ''}>Arawa Town</option>
+                <option value="Buka Town" ${user.town==='Buka Town'?'selected':''}>Buka Town</option>
+                <option value="Arawa Town" ${user.town==='Arawa Town'?'selected':''}>Arawa Town</option>
               </select>
             </div>
-            <button class="btn btn-primary btn-block" id="reqRideBtn" style="margin-top:1rem" onclick="doRequestRide()">🚕 Request Ride</button>
+            <button class="btn btn-primary btn-block btn-lg" id="reqRideBtn" onclick="doRequestRide()">🚕 Request Ride</button>
           </div>
 
-          <!-- LIVE TRIP RADAR & DRIVER TRACKER (Shown when ride is 'requested' or 'accepted') -->
-          <div class="ride-request-card" id="liveTripTrackerCard" style="display:none;border:2px solid var(--green);">
-            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:0.75rem">
-              <h3 id="trackerHeaderTitle" style="margin:0">📡 Finding a Driver...</h3>
-              <span class="ride-status" id="trackerStatusBadge" style="background:var(--amber-light);color:var(--amber-dark)">requested</span>
+          <!-- Live Trip Map Radar & Active Driver Tracker (Shown when ride is requested or accepted) -->
+          <div class="ride-box" id="liveTripTrackerCard" style="display:none;border:2px solid var(--green);">
+            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:0.75rem;">
+              <div>
+                <h3 id="trackerHeaderTitle" style="margin:0;">📡 Finding a Driver...</h3>
+                <p id="trackerRouteLabel" style="font-size:0.85rem;color:var(--muted);margin:0.2rem 0 0;"></p>
+              </div>
+              <span class="status-pill" id="trackerStatusBadge" style="background:#fef3c7;color:#92400e;">requested</span>
             </div>
 
-            <div class="rri-route" style="margin-bottom:0.75rem;padding:0.65rem;background:var(--bg);border-radius:8px;">
-              <span class="rri-from">📍 <strong id="trackerFrom">—</strong></span>
-              <span class="rri-arrow">→</span>
-              <span class="rri-to">🎯 <strong id="trackerTo">—</strong></span>
-            </div>
-
-            <!-- Assigned Driver Info Box (Only visible once a driver accepts) -->
-            <div id="assignedDriverCard" style="display:none;background:#e8f8f0;border:1px solid #b7ebd0;border-radius:10px;padding:0.85rem;margin-bottom:0.85rem;">
-              <div style="display:flex;justify-content:space-between;align-items:center;">
+            <!-- Assigned Driver Details Banner (Only shown after driver accepts) -->
+            <div id="assignedDriverBanner" style="display:none;background:#ecfdf5;border:1px solid #a7f3d0;border-radius:12px;padding:0.85rem;margin-bottom:0.85rem;">
+              <div style="display:flex;justify-content:space-between;align-items:center;gap:0.75rem;">
                 <div>
-                  <div style="font-size:0.75rem;color:var(--green);font-weight:700;text-transform:uppercase;">Your Driver is on the way</div>
-                  <div style="font-size:1.05rem;font-weight:700;margin-top:0.15rem" id="assignedDriverName">—</div>
-                  <div style="font-size:0.85rem;color:var(--muted)" id="assignedDriverVehicle">—</div>
+                  <div style="font-size:0.72rem;font-weight:700;color:#065f46;text-transform:uppercase;letter-spacing:0.5px;">Your Driver Is On The Way</div>
+                  <div id="assignedDriverName" style="font-weight:700;font-size:1.05rem;color:#0f172a;margin-top:0.15rem;"></div>
+                  <div id="assignedDriverVehicle" style="font-size:0.85rem;color:#475569;"></div>
                 </div>
-                <a id="assignedDriverCallBtn" href="#" class="btn btn-sm btn-primary" style="text-decoration:none;">📞 Call</a>
+                <a id="assignedDriverCallBtn" href="#" class="btn btn-primary btn-sm" style="text-decoration:none;white-space:nowrap;">📞 Call</a>
               </div>
             </div>
 
@@ -688,60 +1034,42 @@ Pages['passenger-dashboard'] = function(user) {
               Showing all available online drivers nearby...
             </p>
 
-            <!-- Interactive Live Map Container -->
-            <div id="passengerLiveMap" style="height:260px;width:100%;border-radius:12px;border:1px solid var(--border);z-index:1;"></div>
+            <!-- Interactive Live Map Container (Expands automatically when accepted) -->
+            <div id="passengerMapWrap" style="position:relative;z-index:1;">
+              <button type="button" onclick="toggleExpandedMap('passengerMapWrap', this)" style="position:absolute;top:10px;right:10px;z-index:1000;background:#fff;border:1px solid #cbd5e1;border-radius:8px;padding:6px 10px;font-size:0.78rem;font-weight:700;cursor:pointer;box-shadow:0 2px 6px rgba(0,0,0,0.18);">
+                ⛶ Expand Map
+              </button>
+              <div id="passengerLiveMap" style="height:260px;width:100%;border-radius:12px;border:1px solid var(--border);z-index:1;"></div>
+            </div>
 
             <button class="btn btn-outline btn-block" id="cancelTripBtn" style="margin-top:0.85rem;color:var(--coral);border-color:var(--coral)" onclick="cancelActiveTrip()">
               Cancel Trip
             </button>
           </div>
 
-          <div class="section-heading">Recent rides</div>
-          <div class="rides-list" id="recentRidesList"><p class="empty-state">Loading rides...</p></div>
+          <div class="section-label">RECENT RIDES</div>
+          <div id="recentRidesList"><p class="empty-msg">Loading rides...</p></div>
         </div>
 
-        <!-- HISTORY TAB -->
-        <div id="tab-history" class="tab-panel" style="display:none">
-          <h2 class="tab-title">Ride History</h2>
-          <div class="rides-list" id="fullRidesList"><p class="empty-state">Loading ride history...</p></div>
+        <div id="tab-history" style="display:none">
+          <h2>Ride History</h2>
+          <div id="allRidesList" style="margin-top:1rem"><p class="empty-msg">Loading history...</p></div>
         </div>
 
-        <!-- PROFILE TAB -->
-        <div id="tab-profile" class="tab-panel" style="display:none">
-          <h2 class="tab-title">Your Profile</h2>
+        <div id="tab-profile" style="display:none">
+          <h2>My Profile</h2>
           <div class="profile-card">
-            <div class="profile-avatar">${(u.name||'?').split(' ').map(n=>n[0]).join('').slice(0,2).toUpperCase()}</div>
-            <div class="profile-details">
-              <div class="profile-field"><span>Name</span><strong>${u.name}</strong></div>
-              <div class="profile-field"><span>Phone</span><strong>${u.phone}</strong></div>
-              <div class="profile-field"><span>Email</span><strong>${u.email}</strong></div>
-              <div class="profile-field"><span>Town</span><strong>${u.town}</strong></div>
-              <div class="profile-field"><span>Plan</span><strong style="text-transform:capitalize">${u.subscriptionPlan || '—'}</strong></div>
-              <div class="profile-field"><span>Status</span><strong style="color:var(--green)">● Active</strong></div>
-              <div class="profile-field"><span>Expires</span><strong>${App.formatDate(u.subscriptionExpiry)}</strong></div>
-            </div>
+            <div class="pc-row"><span>Full Name</span><strong>${user.name}</strong></div>
+            <div class="pc-row"><span>Phone</span><strong>${user.phone}</strong></div>
+            <div class="pc-row"><span>Email</span><strong>${user.email}</strong></div>
+            <div class="pc-row"><span>Town</span><strong>${user.town || 'Buka Town'}</strong></div>
+            <div class="pc-row"><span>Subscription</span><strong class="accent">Active · ${(user.subscriptionPlan || 'monthly').toUpperCase()}</strong></div>
+            <div class="pc-row"><span>Expires</span><strong>${App.formatDate(user.subscriptionExpiry)} (${days} days left)</strong></div>
           </div>
+          <button class="btn btn-primary" style="margin-top:1.25rem" onclick="App.navigate('payment-proof')">Renew / Extend Subscription</button>
         </div>
-
-        <!-- RENEW TAB -->
-        <div id="tab-renew" class="tab-panel" style="display:none">
-          <h2 class="tab-title">Renew Subscription</h2>
-          <p style="color:var(--muted);margin-bottom:1.5rem">Your current plan expires on <strong>${App.formatDate(u.subscriptionExpiry)}</strong>. Choose a plan to renew.</p>
-          <div class="plan-picker" style="max-width:400px">
-            <div class="plan-opt plan-opt--selected" id="renewMonthly" onclick="selectRenewPlan('monthly','passenger')">
-              <div class="plan-price">USD $5</div>
-              <div class="plan-name">Monthly</div>
-            </div>
-            <div class="plan-opt" id="renewAnnual" onclick="selectRenewPlan('annual','passenger')">
-              <div class="plan-price">USD $50</div>
-              <div class="plan-name">Annual <span class="plan-save">Save 17%</span></div>
-            </div>
-          </div>
-          <button class="btn btn-primary" style="margin-top:1.5rem" onclick="goRenew('passenger','${u.id}')">Continue to Payment →</button>
-        </div>
-      </div>
-    </div>
-  </div>`;
+      </main>
+    </div>`;
 };
 
 Pages['passenger-dashboard_init'] = async function() {
@@ -749,20 +1077,49 @@ Pages['passenger-dashboard_init'] = async function() {
   let driverMarkersLayer = null;
   let activeTripId = null;
   let pollInterval = null;
-  let detectedPickupCoords = null; // Stores { lat, lng } from passenger GPS
+  let passengerGpsWatchId = null;
+  let hasFittedAcceptedBounds = false;
+  let detectedPickupCoords = null;
 
-  // Automatically pick up passenger's exact GPS location and reverse-geocode street/landmark
-  window.detectPassengerGps = function(manualTrigger = false) {
-    const hintEl = document.getElementById('gpsStatusHint');
+  // Continuously stream passenger's live GPS while an accepted trip is active
+  function startPassengerLiveStream(rideId) {
+    if (!navigator.geolocation || passengerGpsWatchId !== null) return;
+    passengerGpsWatchId = navigator.geolocation.watchPosition(
+      (pos) => {
+        detectedPickupCoords = { lat: pos.coords.latitude, lng: pos.coords.longitude };
+        DB.updatePassengerLocation(rideId, pos.coords.latitude, pos.coords.longitude).catch(() => {});
+      },
+      () => {},
+      { enableHighAccuracy: true, maximumAge: 4000, timeout: 10000 }
+    );
+  }
+
+  function stopPassengerLiveStream() {
+    if (passengerGpsWatchId !== null && navigator.geolocation) {
+      navigator.geolocation.clearWatch(passengerGpsWatchId);
+      passengerGpsWatchId = null;
+    }
+  }
+
+  // Automatically detect passenger's exact GPS coordinates & street/landmark name
+  window.detectPassengerGps = function() {
     const fromInput = document.getElementById('rideFrom');
+    const hintEl = document.getElementById('gpsStatusHint');
     const townSelect = document.getElementById('rideTown');
 
     if (!navigator.geolocation) {
-      if (hintEl) hintEl.textContent = 'GPS not supported on this browser — enter pickup manually.';
+      if (hintEl) {
+        hintEl.textContent = 'GPS not supported on this browser — enter pickup manually.';
+        hintEl.style.color = 'var(--muted)';
+      }
+      if (fromInput && !fromInput.value) fromInput.value = (App.currentUser && App.currentUser.town) || 'Buka Town';
       return;
     }
 
-    if (hintEl) hintEl.textContent = '📡 Acquiring exact GPS coordinates...';
+    if (hintEl) {
+      hintEl.textContent = '📡 Locking onto your exact GPS location...';
+      hintEl.style.color = 'var(--green)';
+    }
 
     navigator.geolocation.getCurrentPosition(
       async (pos) => {
@@ -770,72 +1127,68 @@ Pages['passenger-dashboard_init'] = async function() {
         const lng = pos.coords.longitude;
         detectedPickupCoords = { lat, lng };
 
-        // Auto-select Buka Town or Arawa Town based on closest town center
         const distBuka = Math.hypot(lat - TOWN_COORDS['Buka Town'][0], lng - TOWN_COORDS['Buka Town'][1]);
         const distArawa = Math.hypot(lat - TOWN_COORDS['Arawa Town'][0], lng - TOWN_COORDS['Arawa Town'][1]);
         const nearestTown = distArawa < distBuka ? 'Arawa Town' : 'Buka Town';
         if (townSelect) townSelect.value = nearestTown;
 
-        // Reverse geocode coordinates into a readable local place/road name
-        let readablePlace = `${nearestTown} (${lat.toFixed(5)}, ${lng.toFixed(5)})`;
+        let placeLabel = `${nearestTown} (${lat.toFixed(5)}, ${lng.toFixed(5)})`;
         try {
-          const res = await fetch(`https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${lat}&lon=${lng}`);
-          if (res.ok) {
-            const geo = await res.json();
+          const geoRes = await fetch(
+            `https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${lat}&lon=${lng}`,
+            { headers: { 'Accept-Language': 'en' } }
+          );
+          if (geoRes.ok) {
+            const geo = await geoRes.json();
             const addr = geo.address || {};
-            const placeName = addr.amenity || addr.building || addr.road || addr.suburb || addr.village || addr.town;
-            if (placeName) {
-              readablePlace = `${placeName}, ${nearestTown}`;
+            const landmark = geo.name || addr.road || addr.suburb || addr.village || addr.town;
+            if (landmark) {
+              placeLabel = `${landmark}, ${nearestTown}`;
             }
           }
-        } catch (_) {
-          // Fallback to coordinate label if offline
-        }
+        } catch {}
 
-        if (fromInput && (!fromInput.dataset.userEdited || manualTrigger)) {
-          fromInput.value = readablePlace;
-        }
+        if (fromInput) fromInput.value = placeLabel;
         if (hintEl) {
-          hintEl.innerHTML = `<span style="color:var(--green)">✓ Exact GPS locked</span> (${lat.toFixed(5)}, ${lng.toFixed(5)})`;
+          hintEl.textContent = `✓ Exact GPS locked (${lat.toFixed(5)}, ${lng.toFixed(5)})`;
+          hintEl.style.color = 'var(--green)';
         }
-        if (manualTrigger) App.toast('Pickup updated to your exact GPS location!', 'success');
       },
       () => {
-        if (hintEl) hintEl.textContent = 'Location access blocked — using default town. Tap 🎯 to retry.';
-        if (manualTrigger) App.toast('Please allow location permission in your browser.', 'error');
+        const fallbackTown = (App.currentUser && App.currentUser.town) || 'Buka Town';
+        if (fromInput && !fromInput.value) fromInput.value = fallbackTown;
+        if (hintEl) {
+          hintEl.textContent = '⚠️ Location permission off — using default town (tap 🎯 to retry)';
+          hintEl.style.color = '#b45309';
+        }
       },
       { enableHighAccuracy: true, timeout: 10000, maximumAge: 15000 }
     );
   };
 
-  // Track if passenger manually types a custom pickup address so GPS doesn't overwrite it
-  const rideFromEl = document.getElementById('rideFrom');
-  if (rideFromEl) {
-    rideFromEl.addEventListener('input', () => { rideFromEl.dataset.userEdited = 'true'; });
-  }
-  detectPassengerGps(false);
-
-  function getMarkerCoords(item, fallbackTown, index = 0) {
-    if (item && item.lat && item.lng) {
-      return [parseFloat(item.lat), parseFloat(item.lng)];
-    }
-    if (item && item.driverLat && item.driverLng) {
-      return [parseFloat(item.driverLat), parseFloat(item.driverLng)];
-    }
-    const base = TOWN_COORDS[fallbackTown] || TOWN_COORDS['Buka Town'];
-    const angle = (index + 1) * 1.3;
-    return [base[0] + Math.sin(angle) * 0.004, base[1] + Math.cos(angle) * 0.004];
-  }
+  detectPassengerGps();
 
   async function renderLiveMap(town, activeRide, onlineDrivers) {
     const L = await ensureLeafletLoaded();
     const mapEl = document.getElementById('passengerLiveMap');
+    const wrapEl = document.getElementById('passengerMapWrap');
     if (!mapEl) return;
 
+    // Expand map automatically once a driver accepts the ride
+    if (activeRide.status === 'accepted' && wrapEl && !wrapEl.classList.contains('bkr-map-fullscreen')) {
+      mapEl.style.height = '56vh';
+      mapEl.style.minHeight = '380px';
+    } else if (activeRide.status !== 'accepted' && wrapEl && !wrapEl.classList.contains('bkr-map-fullscreen')) {
+      mapEl.style.height = '260px';
+      mapEl.style.minHeight = '';
+    }
+
     const fallbackCenter = TOWN_COORDS[town] || TOWN_COORDS['Buka Town'];
-    const pickupCenter = (activeRide.pickupLat && activeRide.pickupLng)
-      ? [parseFloat(activeRide.pickupLat), parseFloat(activeRide.pickupLng)]
-      : (detectedPickupCoords ? [detectedPickupCoords.lat, detectedPickupCoords.lng] : fallbackCenter);
+    const pickupCenter = (detectedPickupCoords)
+      ? [detectedPickupCoords.lat, detectedPickupCoords.lng]
+      : ((activeRide.pickupLat && activeRide.pickupLng)
+          ? [parseFloat(activeRide.pickupLat), parseFloat(activeRide.pickupLng)]
+          : fallbackCenter);
 
     if (!passengerMap) {
       passengerMap = L.map('passengerLiveMap').setView(pickupCenter, 15);
@@ -848,34 +1201,51 @@ Pages['passenger-dashboard_init'] = async function() {
     setTimeout(() => passengerMap && passengerMap.invalidateSize(), 150);
     driverMarkersLayer.clearLayers();
 
-    // Passenger exact GPS pickup pin
     const passengerIcon = L.divIcon({
-      html: '<div style="font-size:22px;line-height:1;">📍</div>',
+      html: '<div style="font-size:24px;line-height:1;">📍</div>',
       className: 'bkr-map-pin',
-      iconSize: [26, 26],
-      iconAnchor: [13, 24]
+      iconSize: [28, 28],
+      iconAnchor: [14, 26]
     });
     L.marker(pickupCenter, { icon: passengerIcon })
       .addTo(driverMarkersLayer)
-      .bindPopup(`<strong>Your Pickup:</strong> ${activeRide.from}`);
+      .bindPopup(`<strong>Your Location:</strong> ${activeRide.from}`);
 
     const taxiIcon = L.divIcon({
-      html: '<div style="font-size:24px;line-height:1;filter:drop-shadow(0 2px 3px rgba(0,0,0,0.35));">🚕</div>',
+      html: '<div style="font-size:26px;line-height:1;filter:drop-shadow(0 2px 4px rgba(0,0,0,0.4));">🚕</div>',
       className: 'bkr-taxi-pin',
-      iconSize: [28, 28],
-      iconAnchor: [14, 14]
+      iconSize: [30, 30],
+      iconAnchor: [15, 15]
     });
 
     if (activeRide.status === 'accepted') {
-      // ONLY show the accepted driver so passenger can track their live location
       const coords = getMarkerCoords(activeRide, town, 0);
+      const distMeters = calcDistanceMeters(pickupCenter, coords);
+      const distText = formatDistanceLabel(distMeters);
+
+      const subEl = document.getElementById('trackerSubtitle');
+      if (subEl) {
+        subEl.innerHTML = `Live vehicle tracking${distText ? ` · <strong style="color:var(--green)">${distText}</strong>` : ''}`;
+      }
+
       L.marker(coords, { icon: taxiIcon })
         .addTo(driverMarkersLayer)
-        .bindPopup(`<strong>${activeRide.driverName || 'Your Driver'}</strong><br>${activeRide.driverVehicle || 'Taxi'}`)
+        .bindPopup(`<strong>🚕 ${activeRide.driverName || 'Your Driver'}</strong><br>${activeRide.driverVehicle || 'Taxi'}${distText ? `<br><em>${distText}</em>` : ''}`)
         .openPopup();
-      passengerMap.fitBounds([pickupCenter, coords], { padding: [40, 40], maxZoom: 16 });
+
+      L.polyline([coords, pickupCenter], {
+        color: '#0f766e',
+        weight: 4,
+        dashArray: '8, 8',
+        opacity: 0.85
+      }).addTo(driverMarkersLayer);
+
+      if (!hasFittedAcceptedBounds) {
+        passengerMap.fitBounds([pickupCenter, coords], { padding: [45, 45], maxZoom: 16 });
+        hasFittedAcceptedBounds = true;
+      }
     } else {
-      // Ride is 'requested': show ALL available online drivers nearby
+      hasFittedAcceptedBounds = false;
       const bounds = [pickupCenter];
       onlineDrivers.forEach((drv, idx) => {
         const coords = getMarkerCoords(drv, drv.town || town, idx);
@@ -894,18 +1264,18 @@ Pages['passenger-dashboard_init'] = async function() {
 
   async function loadPassengerData() {
     try {
-      const [drivers, rides] = await Promise.all([DB.getOnlineDrivers(), DB.getMyRides()]);
-      const statusEl = document.getElementById('onlineDriversStatus');
-      if (statusEl) {
-        const count = drivers.length;
-        statusEl.innerHTML = count > 0
-          ? `<span class="online-dot"></span>${count} driver${count > 1 ? 's' : ''} online nearby`
-          : 'No drivers currently online — check back soon.';
+      const [drivers, rides] = await Promise.all([
+        DB.getOnlineDrivers(),
+        DB.getMyRides()
+      ]);
+
+      const countEl = document.getElementById('onlineDriversLabel');
+      if (countEl) {
+        countEl.innerHTML = `<span class="pulse-dot"></span> ${drivers.length} driver${drivers.length !== 1 ? 's' : ''} online nearby`;
       }
 
-      // Check if passenger currently has an active ('requested' or 'accepted') ride
-      const activeRide = rides.slice().reverse().find(r => r.status === 'requested' || r.status === 'accepted');
-      const formCard = document.getElementById('rideRequestFormCard');
+      const activeRide = [...rides].reverse().find(r => r.status === 'requested' || r.status === 'accepted');
+      const formCard = document.getElementById('requestRideCard');
       const trackerCard = document.getElementById('liveTripTrackerCard');
 
       if (activeRide && formCard && trackerCard) {
@@ -913,18 +1283,18 @@ Pages['passenger-dashboard_init'] = async function() {
         formCard.style.display = 'none';
         trackerCard.style.display = 'block';
 
-        document.getElementById('trackerFrom').textContent = activeRide.from;
-        document.getElementById('trackerTo').textContent = activeRide.to;
-        document.getElementById('trackerStatusBadge').textContent = activeRide.status;
+        document.getElementById('trackerRouteLabel').textContent = `${activeRide.from} → ${activeRide.to}`;
+        const badge = document.getElementById('trackerStatusBadge');
+        badge.textContent = activeRide.status;
 
-        const driverCard = document.getElementById('assignedDriverCard');
+        const driverCard = document.getElementById('assignedDriverBanner');
         const cancelBtn = document.getElementById('cancelTripBtn');
 
         if (activeRide.status === 'accepted') {
+          startPassengerLiveStream(activeRide.id);
           document.getElementById('trackerHeaderTitle').textContent = '🚕 Driver En Route';
-          document.getElementById('trackerStatusBadge').style.background = '#d1fae5';
-          document.getElementById('trackerStatusBadge').style.color = '#065f46';
-          document.getElementById('trackerSubtitle').textContent = 'Live tracking your assigned driver:';
+          badge.style.background = '#d1fae5';
+          badge.style.color = '#065f46';
           driverCard.style.display = 'block';
           document.getElementById('assignedDriverName').textContent = activeRide.driverName || 'Assigned Driver';
           document.getElementById('assignedDriverVehicle').textContent =
@@ -938,269 +1308,234 @@ Pages['passenger-dashboard_init'] = async function() {
             if (!cancelBtn.dataset.confirming) cancelBtn.textContent = 'Cancel Trip';
           }
         } else {
+          stopPassengerLiveStream();
           document.getElementById('trackerHeaderTitle').textContent = '📡 Finding a Driver...';
-          document.getElementById('trackerStatusBadge').style.background = 'var(--amber-light)';
-          document.getElementById('trackerStatusBadge').style.color = 'var(--amber-dark)';
-          document.getElementById('trackerSubtitle').textContent =
-            drivers.length > 0
-              ? `Showing ${drivers.length} available driver${drivers.length > 1 ? 's' : ''} nearby. Waiting for acceptance...`
-              : 'Waiting for a driver to come online and accept...';
+          badge.style.background = '#fef3c7';
+          badge.style.color = '#92400e';
           driverCard.style.display = 'none';
+          document.getElementById('trackerSubtitle').textContent =
+            `Showing ${drivers.length} available driver${drivers.length !== 1 ? 's' : ''} nearby...`;
           if (cancelBtn) {
             cancelBtn.style.display = 'block';
-            if (!cancelBtn.dataset.confirming) cancelBtn.textContent = 'Cancel Ride Request';
+            if (!cancelBtn.dataset.confirming) cancelBtn.textContent = 'Cancel Trip';
           }
         }
 
         await renderLiveMap(activeRide.town || App.currentUser.town, activeRide, drivers);
       } else if (formCard && trackerCard) {
+        stopPassengerLiveStream();
+        hasFittedAcceptedBounds = false;
         activeTripId = null;
         formCard.style.display = 'block';
         trackerCard.style.display = 'none';
       }
 
       const recentEl = document.getElementById('recentRidesList');
-      if (recentEl) {
-        recentEl.innerHTML = rides.slice(-5).reverse().map(r => `
-          <div class="ride-item">
-            <div class="ride-icon">🚕</div>
-            <div class="ride-info">
-              <div class="ride-route">${r.from} → ${r.to}</div>
-              <div class="ride-date">${App.formatDate(r.date)} · ${r.status}</div>
-            </div>
-            <span class="ride-status">${r.status}</span>
-          </div>`).join('') || '<p class="empty-state">No rides yet. Request your first ride!</p>';
-      }
+      const allEl = document.getElementById('allRidesList');
+      const recent = rides.slice(-3).reverse();
 
-      const fullEl = document.getElementById('fullRidesList');
-      if (fullEl) {
-        fullEl.innerHTML = rides.length ? rides.slice().reverse().map(r => `
-          <div class="ride-item">
-            <div class="ride-icon">🚕</div>
-            <div class="ride-info">
-              <div class="ride-route">${r.from} → ${r.to}</div>
-              <div class="ride-date">${App.formatDate(r.date)} at ${App.formatTime(r.date)}</div>
-            </div>
-            <span class="ride-status">${r.status}</span>
-          </div>`).join('') : '<p class="empty-state">No ride history yet.</p>';
+      if (recentEl) {
+        recentEl.innerHTML = recent.length
+          ? recent.map(r => renderRideItem(r)).join('')
+          : '<p class="empty-msg">No rides yet. Request your first ride above!</p>';
       }
-    } catch (e) {
-      console.error(e);
+      if (allEl) {
+        allEl.innerHTML = rides.length
+          ? [...rides].reverse().map(r => renderRideItem(r)).join('')
+          : '<p class="empty-msg">No ride history yet.</p>';
+      }
+    } catch (err) {
+      console.error('Passenger data load error:', err);
     }
   }
-  loadPassengerData();
-
-  // Auto-refresh every 5 seconds while on the passenger dashboard for live driver movement
-  pollInterval = setInterval(() => {
-    if (document.getElementById('tab-home')) {
-      loadPassengerData();
-    } else {
-      clearInterval(pollInterval);
-    }
-  }, 5000);
 
   window.cancelActiveTrip = async function() {
     if (!activeTripId) return;
-    const btn = document.getElementById('cancelTripBtn');
-
-    // Two-tap inline confirmation to prevent accidental cancellation while driver is en route
-    if (btn && !btn.dataset.confirming) {
-      btn.dataset.confirming = 'true';
-      btn.textContent = '⚠️ Tap again to confirm cancellation';
-      btn.style.background = '#fee2e2';
+    const cancelBtn = document.getElementById('cancelTripBtn');
+    if (cancelBtn && !cancelBtn.dataset.confirming) {
+      cancelBtn.dataset.confirming = '1';
+      cancelBtn.textContent = '⚠️ Tap again to confirm cancellation';
+      cancelBtn.style.background = '#fee2e2';
       setTimeout(() => {
-        if (btn && btn.dataset.confirming) {
-          delete btn.dataset.confirming;
-          btn.style.background = '';
-          btn.textContent = 'Cancel Trip';
+        if (cancelBtn) {
+          delete cancelBtn.dataset.confirming;
+          cancelBtn.textContent = 'Cancel Trip';
+          cancelBtn.style.background = '';
         }
       }, 4000);
       return;
     }
 
     try {
-      if (btn) {
-        delete btn.dataset.confirming;
-        btn.disabled = true;
-        btn.textContent = 'Cancelling...';
+      if (cancelBtn) {
+        cancelBtn.disabled = true;
+        cancelBtn.textContent = 'Cancelling...';
       }
+      stopPassengerLiveStream();
       await DB.updateRideStatus(activeTripId, 'cancelled');
-      App.toast('Trip cancelled.', 'info');
-      await loadPassengerData();
-    } catch (e) {
-      App.toast(e.message || 'Could not cancel trip.', 'error');
-    } finally {
-      if (btn) {
-        btn.disabled = false;
-        btn.style.background = '';
+      App.toast('Trip cancelled.', 'success');
+      activeTripId = null;
+      hasFittedAcceptedBounds = false;
+      if (cancelBtn) {
+        delete cancelBtn.dataset.confirming;
+        cancelBtn.disabled = false;
+        cancelBtn.style.background = '';
+        cancelBtn.textContent = 'Cancel Trip';
       }
-    }
-  };
-
-  window.showDashTab = function(tab, el) {
-    document.querySelectorAll('.tab-panel').forEach(p => p.style.display = 'none');
-    document.querySelectorAll('.side-link').forEach(l => l.classList.remove('active'));
-    const panel = document.getElementById('tab-' + tab);
-    if (panel) panel.style.display = 'block';
-    if (el) el.classList.add('active');
-  };
-
-  window.doRequestRide = async function() {
-    const from = document.getElementById('rideFrom').value.trim();
-    const to = document.getElementById('rideTo').value.trim();
-    if (!from || !to) { App.toast('Please enter pickup and destination.', 'error'); return; }
-    const btn = document.getElementById('reqRideBtn');
-    if (btn) { btn.disabled = true; btn.textContent = 'Requesting...'; }
-    try {
-      await DB.createRideRequest({
-        from,
-        to,
-        town: document.getElementById('rideTown').value,
-        pickupLat: detectedPickupCoords ? detectedPickupCoords.lat : null,
-        pickupLng: detectedPickupCoords ? detectedPickupCoords.lng : null
-      });
-      App.toast('Ride requested! Showing available drivers...', 'success');
-      document.getElementById('rideTo').value = '';
       await loadPassengerData();
-    } catch (e) {
-      App.toast(e.message || 'Could not request ride.', 'error');
-    } finally {
-      if (btn) { btn.disabled = false; btn.textContent = '🚕 Request Ride'; }
+    } catch (err) {
+      if (cancelBtn) {
+        delete cancelBtn.dataset.confirming;
+        cancelBtn.disabled = false;
+        cancelBtn.style.background = '';
+        cancelBtn.textContent = 'Cancel Trip';
+      }
+      App.toast(err.message || 'Could not cancel trip.', 'error');
     }
   };
 
-  window.selectRenewPlan = function(plan) {
-    window._renewPlan = plan;
-    document.getElementById('renewMonthly').classList.toggle('plan-opt--selected', plan === 'monthly');
-    document.getElementById('renewAnnual').classList.toggle('plan-opt--selected', plan === 'annual');
-  };
-  window._renewPlan = 'monthly';
-  window.goRenew = async function(role, userId) {
-    const prices = role === 'driver' ? { monthly: 15, annual: 150 } : { monthly: 5, annual: 50 };
-    const plan = window._renewPlan;
-    try {
-      const data = await DB.createSubscriptionPayment({
-        refCode: App.genRef(role),
-        plan,
-        amount: prices[plan],
-        role,
-        town: App.currentUser.town
-      });
-      App.navigate('payment', { payment: data.payment, user: App.currentUser });
-    } catch (e) {
-      App.toast(e.message || 'Could not start renewal.', 'error');
+  window.reloadPassengerDashboard = loadPassengerData;
+  window.getDetectedPickupCoords = () => detectedPickupCoords;
+  await loadPassengerData();
+
+  pollInterval = setInterval(() => {
+    if (document.getElementById('tab-home')) {
+      loadPassengerData();
+    } else {
+      stopPassengerLiveStream();
+      clearInterval(pollInterval);
     }
-  };
+  }, 3000);
 };
 
-// ─── DRIVER DASHBOARD ─────────────────────────────────────────────────────────
+function renderRideItem(r) {
+  return `
+    <div class="ride-item">
+      <div class="ri-icon">🚕</div>
+      <div class="ri-details">
+        <div class="ri-route">${r.from} → ${r.to}</div>
+        <div class="ri-meta">${App.formatDate(r.date)} · ${r.status}${r.driverName ? ' · Driver: ' + r.driverName : ''}</div>
+      </div>
+      <span class="status-pill status-${r.status}">${r.status}</span>
+    </div>`;
+}
+
+async function doRequestRide() {
+  const from = document.getElementById('rideFrom').value.trim();
+  const to = document.getElementById('rideTo').value.trim();
+  const town = document.getElementById('rideTown').value;
+  const btn = document.getElementById('reqRideBtn');
+
+  if (!from || !to) {
+    App.toast('Please enter pickup and destination.', 'error');
+    return;
+  }
+
+  btn.disabled = true;
+  btn.textContent = 'Requesting ride...';
+
+  const coords = typeof window.getDetectedPickupCoords === 'function' ? window.getDetectedPickupCoords() : null;
+
+  try {
+    await DB.createRideRequest({
+      from,
+      to,
+      town,
+      pickupLat: coords ? coords.lat : null,
+      pickupLng: coords ? coords.lng : null
+    });
+    document.getElementById('rideTo').value = '';
+    App.toast('Ride requested! Viewing nearby drivers...', 'success');
+    if (typeof window.reloadPassengerDashboard === 'function') {
+      await window.reloadPassengerDashboard();
+    }
+  } catch (err) {
+    App.toast(err.message || 'Could not request ride.', 'error');
+  } finally {
+    btn.disabled = false;
+    btn.textContent = '🚕 Request Ride';
+  }
+}
+
+function showTab(name, btn) {
+  ['home', 'history', 'profile'].forEach(t => {
+    const el = document.getElementById('tab-' + t);
+    if (el) el.style.display = t === name ? 'block' : 'none';
+  });
+  document.querySelectorAll('.sb-item').forEach(b => b.classList.remove('active'));
+  if (btn) btn.classList.add('active');
+}
+
+// ============================================================================
+// DRIVER DASHBOARD (WITH EXPANDED LIVE TWO-WAY PASSENGER TRACKING)
+// ============================================================================
 Pages['driver-dashboard'] = function(user) {
-  const u = user || {};
-  const daysLeft = App.daysUntil(u.subscriptionExpiry);
+  const days = App.daysUntil(user.subscriptionExpiry);
 
   return `
-  <div class="dashboard">
-    <header class="dash-header">
-      <div class="dash-logo">buka<span>ride</span></div>
-      <div class="dash-user">
-        <span class="dash-name">${u.name || 'Driver'}</span>
-        <button class="btn btn-sm btn-ghost" data-logout>Sign out</button>
-      </div>
-    </header>
-
-    <div class="dash-body">
-      <div class="dash-sidebar">
-        <nav class="side-nav">
-          <a href="#" class="side-link active" onclick="showDashTab('home',this)">🏠 Home</a>
-          <a href="#" class="side-link" onclick="showDashTab('history',this)">📋 Ride History</a>
-          <a href="#" class="side-link" onclick="showDashTab('profile',this)">👤 Profile</a>
-          <a href="#" class="side-link" onclick="showDashTab('renew',this)">🔄 Renew</a>
-        </nav>
-        <div class="sub-status-box sub-status-box--driver">
-          <div class="ssb-plan">${u.subscriptionPlan === 'annual' ? 'Annual' : 'Monthly'} plan</div>
-          <div class="ssb-days ${daysLeft < 7 ? 'ssb-days--warn' : ''}">${daysLeft} days left</div>
-          <div class="ssb-expiry">Expires ${App.formatDate(u.subscriptionExpiry)}</div>
+    ${renderNav(user)}
+    <div class="dash-layout">
+      <aside class="sidebar">
+        <div class="sb-nav">
+          <button class="sb-item active" onclick="showDriverTab('drive', this)">🚕 Drive</button>
+          <button class="sb-item" onclick="showDriverTab('trips', this)">📋 Trip History</button>
+          <button class="sb-item" onclick="showDriverTab('profile', this)">👤 Profile</button>
+          <button class="sb-item" onclick="App.navigate('payment-proof')">🔄 Renew Subscription</button>
         </div>
-      </div>
-
-      <div class="dash-content">
-        <!-- HOME TAB -->
-        <div id="tab-home" class="tab-panel active">
-          <div class="dash-greeting">
-            <h1>Ready to drive, ${(u.name||'').split(' ')[0]}! 🚕</h1>
-            <p>${u.vehicle ? `Vehicle: ${u.vehicle}${u.make ? ' · ' + u.make : ''}` : 'Go online to receive ride requests.'}</p>
+        <div class="sb-sub-box">
+          <div class="ssb-plan">DRIVER · ${(user.subscriptionPlan || 'monthly').toUpperCase()}</div>
+          <div class="ssb-days">${days} days left</div>
+          <div class="ssb-exp">Expires ${App.formatDate(user.subscriptionExpiry)}</div>
+        </div>
+      </aside>
+      <main class="dash-main">
+        <div id="dtab-drive">
+          <div class="dash-header">
+            <div>
+              <h2>Ready to drive, ${user.name.split(' ')[0]}? 🚕</h2>
+              <p class="online-count">Vehicle: ${user.vehicle || 'N/A'} · ${user.make || ''}</p>
+            </div>
           </div>
 
           <div class="online-toggle-card">
-            <div class="otc-left">
+            <div>
               <div class="otc-label">Driver status</div>
-              <div class="otc-status" id="driverStatus">Offline</div>
+              <div class="otc-status" id="driverStatusText">Offline</div>
             </div>
-            <div class="toggle-wrap">
-              <div class="toggle-switch" id="driverToggle" onclick="toggleOnline()">
-                <div class="toggle-knob"></div>
-              </div>
-            </div>
+            <button class="toggle-switch" id="driverToggle" onclick="toggleDriverOnline()">
+              <span class="toggle-knob"></span>
+            </button>
           </div>
 
           <div id="rideRequestsSection" style="display:none">
-            <div class="section-heading">Incoming requests</div>
-            <div id="rideRequestsList"><p class="empty-state">Listening for new requests...</p></div>
+            <div class="section-label">INCOMING RIDE REQUESTS</div>
+            <div id="rideRequestsList"><p class="empty-msg">Checking for requests...</p></div>
           </div>
 
           <div id="activeRideSection" style="display:none">
-            <div class="section-heading">Active ride</div>
+            <div class="section-label">ACTIVE RIDE</div>
             <div id="activeRideCard"></div>
           </div>
-
-          <div class="section-heading">Recent rides</div>
-          <div class="rides-list" id="driverRecentRides"><p class="empty-state">Loading rides...</p></div>
         </div>
 
-        <!-- HISTORY TAB -->
-        <div id="tab-history" class="tab-panel" style="display:none">
-          <h2 class="tab-title">Ride History</h2>
-          <div class="rides-list" id="driverFullRides"><p class="empty-state">Loading ride history...</p></div>
+        <div id="dtab-trips" style="display:none">
+          <h2>Completed Trips</h2>
+          <div id="driverTripsList" style="margin-top:1rem"><p class="empty-msg">Loading trips...</p></div>
         </div>
 
-        <!-- PROFILE TAB -->
-        <div id="tab-profile" class="tab-panel" style="display:none">
-          <h2 class="tab-title">Your Profile</h2>
+        <div id="dtab-profile" style="display:none">
+          <h2>Driver Profile</h2>
           <div class="profile-card">
-            <div class="profile-avatar" style="background:var(--amber-light);color:var(--amber-dark)">${(u.name||'?').split(' ').map(n=>n[0]).join('').slice(0,2).toUpperCase()}</div>
-            <div class="profile-details">
-              <div class="profile-field"><span>Name</span><strong>${u.name}</strong></div>
-              <div class="profile-field"><span>Phone</span><strong>${u.phone}</strong></div>
-              <div class="profile-field"><span>Email</span><strong>${u.email}</strong></div>
-              <div class="profile-field"><span>Town</span><strong>${u.town}</strong></div>
-              <div class="profile-field"><span>Vehicle</span><strong>${u.vehicle || '—'}</strong></div>
-              <div class="profile-field"><span>Make</span><strong>${u.make || '—'}</strong></div>
-              <div class="profile-field"><span>Plan</span><strong style="text-transform:capitalize">${u.subscriptionPlan || '—'}</strong></div>
-              <div class="profile-field"><span>Status</span><strong style="color:var(--green)">● Active</strong></div>
-              <div class="profile-field"><span>Expires</span><strong>${App.formatDate(u.subscriptionExpiry)}</strong></div>
-            </div>
+            <div class="pc-row"><span>Full Name</span><strong>${user.name}</strong></div>
+            <div class="pc-row"><span>Phone</span><strong>${user.phone}</strong></div>
+            <div class="pc-row"><span>Vehicle</span><strong>${user.vehicle || 'N/A'} · ${user.make || ''}</strong></div>
+            <div class="pc-row"><span>Town</span><strong>${user.town || 'Buka Town'}</strong></div>
+            <div class="pc-row"><span>Subscription</span><strong class="accent">Active · ${(user.subscriptionPlan || 'monthly').toUpperCase()}</strong></div>
+            <div class="pc-row"><span>Expires</span><strong>${App.formatDate(user.subscriptionExpiry)} (${days} days left)</strong></div>
           </div>
         </div>
-
-        <!-- RENEW TAB -->
-        <div id="tab-renew" class="tab-panel" style="display:none">
-          <h2 class="tab-title">Renew Subscription</h2>
-          <p style="color:var(--muted);margin-bottom:1.5rem">Expires <strong>${App.formatDate(u.subscriptionExpiry)}</strong>. Choose a plan to renew.</p>
-          <div class="plan-picker" style="max-width:400px">
-            <div class="plan-opt plan-opt--selected" id="renewMonthly" onclick="selectRenewPlan('monthly','driver')">
-              <div class="plan-price">USD $15</div>
-              <div class="plan-name">Monthly</div>
-            </div>
-            <div class="plan-opt" id="renewAnnual" onclick="selectRenewPlan('annual','driver')">
-              <div class="plan-price">USD $150</div>
-              <div class="plan-name">Annual <span class="plan-save">Save 17%</span></div>
-            </div>
-          </div>
-          <button class="btn btn-driver" style="margin-top:1.5rem" onclick="goRenew('driver','${u.id}')">Continue to Payment →</button>
-        </div>
-      </div>
-    </div>
-  </div>`;
+      </main>
+    </div>`;
 };
 
 Pages['driver-dashboard_init'] = async function() {
@@ -1210,6 +1545,7 @@ Pages['driver-dashboard_init'] = async function() {
   let driverActiveMap = null;
   let driverMapLayer = null;
   let currentDriverCoords = null;
+  let hasFittedDriverBounds = false;
   updateToggleUI(isOnline);
 
   async function renderDriverPassengerMap(mapContainerId, pickupLat, pickupLng, passengerName, pickupLabel, town) {
@@ -1233,39 +1569,59 @@ Pages['driver-dashboard_init'] = async function() {
       setTimeout(() => driverActiveMap && driverActiveMap.invalidateSize(), 150);
       driverMapLayer.clearLayers();
 
+      const distMeters = currentDriverCoords ? calcDistanceMeters(currentDriverCoords, passCoords) : null;
+      const distText = formatDistanceLabel(distMeters);
+      const distBadge = document.getElementById('driverPassengerDistance');
+      if (distBadge) {
+        distBadge.textContent = distText ? `📍 Passenger is ${distText}` : '📍 Tracking passenger live location';
+      }
+
       const passengerIcon = L.divIcon({
-        html: '<div style="font-size:24px;line-height:1;">📍</div>',
+        html: '<div style="font-size:26px;line-height:1;">🧑</div>',
         className: 'bkr-map-pin',
-        iconSize: [28, 28],
-        iconAnchor: [14, 26]
+        iconSize: [30, 30],
+        iconAnchor: [15, 26]
       });
       L.marker(passCoords, { icon: passengerIcon })
         .addTo(driverMapLayer)
-        .bindPopup(`<strong>🧑 ${passengerName}</strong><br>Pickup: ${pickupLabel}`)
+        .bindPopup(`<strong>🧑 ${passengerName}</strong><br>Pickup: ${pickupLabel}${distText ? `<br><em>${distText}</em>` : ''}`)
         .openPopup();
 
       if (currentDriverCoords) {
         const taxiIcon = L.divIcon({
-          html: '<div style="font-size:24px;line-height:1;">🚕</div>',
+          html: '<div style="font-size:26px;line-height:1;">🚕</div>',
           className: 'bkr-taxi-pin',
-          iconSize: [28, 28],
-          iconAnchor: [14, 14]
+          iconSize: [30, 30],
+          iconAnchor: [15, 15]
         });
         L.marker(currentDriverCoords, { icon: taxiIcon })
           .addTo(driverMapLayer)
-          .bindPopup('<strong>Your Taxi</strong>');
-        driverActiveMap.fitBounds([passCoords, currentDriverCoords], { padding: [40, 40], maxZoom: 16 });
+          .bindPopup('<strong>🚕 Your Taxi</strong>');
+
+        L.polyline([currentDriverCoords, passCoords], {
+          color: '#0f766e',
+          weight: 4,
+          dashArray: '8, 8',
+          opacity: 0.85
+        }).addTo(driverMapLayer);
+
+        if (!hasFittedDriverBounds) {
+          driverActiveMap.fitBounds([passCoords, currentDriverCoords], { padding: [45, 45], maxZoom: 16 });
+          hasFittedDriverBounds = true;
+        }
       } else {
         driverActiveMap.setView(passCoords, 15);
       }
     } else {
-      // Mini preview map on incoming ride request cards
-      if (mapEl.dataset.initialized) return;
-      mapEl.dataset.initialized = 'true';
-      const miniMap = L.map(mapContainerId, { zoomControl: false }).setView(passCoords, 15);
+      if (mapEl._bkrMap) {
+        mapEl._bkrMap.remove();
+      }
+      const previewMap = L.map(mapContainerId, { zoomControl: false, dragging: false }).setView(passCoords, 15);
+      mapEl._bkrMap = previewMap;
       L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
         attribution: '© OpenStreetMap'
-      }).addTo(miniMap);
+      }).addTo(previewMap);
+
       const passengerIcon = L.divIcon({
         html: '<div style="font-size:22px;line-height:1;">📍</div>',
         className: 'bkr-map-pin',
@@ -1273,44 +1629,43 @@ Pages['driver-dashboard_init'] = async function() {
         iconAnchor: [13, 24]
       });
       L.marker(passCoords, { icon: passengerIcon })
-        .addTo(miniMap)
-        .bindPopup(`<strong>🧑 ${passengerName}</strong><br>${pickupLabel}`)
-        .openPopup();
-      setTimeout(() => miniMap.invalidateSize(), 150);
+        .addTo(previewMap)
+        .bindPopup(`<strong>${passengerName}</strong><br>${pickupLabel}`);
     }
   }
 
-  function startDriverGpsTracking() {
+  function startGpsBroadcast() {
     if (!navigator.geolocation || gpsWatchId !== null) return;
     gpsWatchId = navigator.geolocation.watchPosition(
       (pos) => {
         currentDriverCoords = [pos.coords.latitude, pos.coords.longitude];
         DB.updateDriverLocation(pos.coords.latitude, pos.coords.longitude).catch(() => {});
       },
-      () => {
-        const fallback = TOWN_COORDS[App.currentUser.town] || TOWN_COORDS['Buka Town'];
-        currentDriverCoords = fallback;
-        DB.updateDriverLocation(fallback[0], fallback[1]).catch(() => {});
-      },
+      () => {},
       { enableHighAccuracy: true, maximumAge: 5000, timeout: 10000 }
     );
   }
 
-  function stopDriverGpsTracking() {
+  function stopGpsBroadcast() {
     if (gpsWatchId !== null && navigator.geolocation) {
       navigator.geolocation.clearWatch(gpsWatchId);
       gpsWatchId = null;
     }
   }
 
-  if (isOnline) startDriverGpsTracking();
+  if (isOnline) startGpsBroadcast();
 
   async function loadDriverRides() {
     try {
       const rides = await DB.getMyRides();
+      const tripsEl = document.getElementById('driverTripsList');
+      if (tripsEl) {
+        tripsEl.innerHTML = rides.length
+          ? [...rides].reverse().map(r => renderRideItem(r)).join('')
+          : '<p class="empty-msg">No trips completed yet.</p>';
+      }
 
-      // Restore active ride card automatically if driver has an ongoing accepted ride
-      const activeRide = rides.slice().reverse().find(r => r.status === 'accepted');
+      const activeRide = [...rides].reverse().find(r => r.status === 'accepted');
       const activeSection = document.getElementById('activeRideSection');
       const activeCard = document.getElementById('activeRideCard');
       const reqSection = document.getElementById('rideRequestsSection');
@@ -1318,20 +1673,30 @@ Pages['driver-dashboard_init'] = async function() {
       if (activeRide && activeSection && activeCard) {
         if (reqSection) reqSection.style.display = 'none';
         activeSection.style.display = 'block';
-        activeCard.innerHTML = `
-          <div class="active-ride-card">
-            <div style="display:flex;justify-content:space-between;align-items:center;">
-              <div class="arc-passenger">🧑 ${activeRide.passengerName || 'Passenger'}</div>
-              ${activeRide.passengerPhone ? `<a href="tel:${activeRide.passengerPhone}" class="btn btn-sm btn-outline" style="text-decoration:none;">📞 Call</a>` : ''}
-            </div>
-            <div class="rri-route" style="margin:0.75rem 0">
-              <span class="rri-from">📍 ${activeRide.from}</span>
-              <span class="rri-arrow">→</span>
-              <span class="rri-to">🎯 ${activeRide.to}</span>
-            </div>
-            <div id="driverActiveRideMap" style="height:230px;width:100%;border-radius:10px;border:1px solid var(--border);margin-bottom:0.85rem;z-index:1;"></div>
-            <button class="btn btn-primary btn-block" onclick="completeRide('${activeRide.id}')">Mark as Complete ✓</button>
-          </div>`;
+
+        if (!document.getElementById('driverActiveRideMap')) {
+          activeCard.innerHTML = `
+            <div class="active-ride-card">
+              <div style="display:flex;justify-content:space-between;align-items:center;">
+                <div class="arc-passenger">🧑 ${activeRide.passengerName || 'Passenger'}</div>
+                ${activeRide.passengerPhone ? `<a href="tel:${activeRide.passengerPhone}" class="btn btn-sm btn-outline" style="text-decoration:none;">📞 Call</a>` : ''}
+              </div>
+              <div id="driverPassengerDistance" style="font-size:0.82rem;font-weight:700;color:var(--green);margin-top:0.35rem;">📍 Tracking passenger live location...</div>
+              <div class="rri-route" style="margin:0.65rem 0">
+                <span class="rri-from">📍 ${activeRide.from}</span>
+                <span class="rri-arrow">→</span>
+                <span class="rri-to">🎯 ${activeRide.to}</span>
+              </div>
+              <div id="driverMapWrap" style="position:relative;margin-bottom:0.85rem;z-index:1;">
+                <button type="button" onclick="toggleExpandedMap('driverMapWrap', this)" style="position:absolute;top:10px;right:10px;z-index:1000;background:#fff;border:1px solid #cbd5e1;border-radius:8px;padding:6px 10px;font-size:0.78rem;font-weight:700;cursor:pointer;box-shadow:0 2px 6px rgba(0,0,0,0.18);">
+                  ⛶ Expand Map
+                </button>
+                <div id="driverActiveRideMap" style="height:56vh;min-height:380px;width:100%;border-radius:12px;border:1px solid var(--border);z-index:1;"></div>
+              </div>
+              <button class="btn btn-primary btn-block" onclick="completeRide('${activeRide.id}')">Mark as Complete ✓</button>
+            </div>`;
+        }
+
         await renderDriverPassengerMap(
           'driverActiveRideMap',
           activeRide.pickupLat,
@@ -1340,121 +1705,112 @@ Pages['driver-dashboard_init'] = async function() {
           activeRide.from,
           activeRide.town
         );
+      } else if (activeSection && activeSection.style.display !== 'none') {
+        activeSection.style.display = 'none';
+        driverActiveMap = null;
+        hasFittedDriverBounds = false;
+        if (isOnline && reqSection) reqSection.style.display = 'block';
       }
-
-      const recentEl = document.getElementById('driverRecentRides');
-      const fullEl = document.getElementById('driverFullRides');
-      const html = rides.length ? rides.slice().reverse().map(r => `
-        <div class="ride-item">
-          <div class="ride-icon">🧑</div>
-          <div class="ride-info">
-            <div class="ride-route">${r.from} → ${r.to}</div>
-            <div class="ride-date">${App.formatDate(r.date)} · ${r.status}</div>
-          </div>
-          <span class="ride-status">${r.status}</span>
-        </div>`).join('') : '<p class="empty-state">No rides yet.</p>';
-      if (recentEl) recentEl.innerHTML = html;
-      if (fullEl) fullEl.innerHTML = html;
     } catch (e) {
-      console.error(e);
+      console.error('Error loading driver trips:', e);
     }
   }
-  loadDriverRides();
 
-  // Auto-poll incoming requests and passenger pickup location every 5 seconds while online
+  await loadDriverRides();
+  if (isOnline) await pollRequests();
+
   driverPollInterval = setInterval(() => {
     if (!document.getElementById('driverToggle')) {
       clearInterval(driverPollInterval);
       return;
     }
-    if (isOnline) {
+    const activeSection = document.getElementById('activeRideSection');
+    if (activeSection && activeSection.style.display !== 'none') {
+      loadDriverRides();
+    } else if (isOnline) {
       const reqSection = document.getElementById('rideRequestsSection');
       if (reqSection && reqSection.style.display !== 'none') {
         pollRequests();
       }
     }
-  }, 5000);
+  }, 3000);
 
-  function updateToggleUI(online) {
-    const toggle = document.getElementById('driverToggle');
-    const status = document.getElementById('driverStatus');
-    const reqSection = document.getElementById('rideRequestsSection');
-    const activeSection = document.getElementById('activeRideSection');
-    if (!toggle) return;
-    toggle.classList.toggle('toggle-switch--on', online);
-    if (status) {
-      status.textContent = online ? 'Online' : 'Offline';
-      status.style.color = online ? 'var(--green)' : 'var(--muted)';
-    }
-    if (reqSection && (!activeSection || activeSection.style.display === 'none')) {
-      reqSection.style.display = online ? 'block' : 'none';
-    }
-    if (online) pollRequests();
-  }
-
-  window.toggleOnline = async function() {
-    const nextState = !isOnline;
+  window.toggleDriverOnline = async function() {
+    isOnline = !isOnline;
     try {
-      const fallback = TOWN_COORDS[App.currentUser.town] || TOWN_COORDS['Buka Town'];
-      await DB.setDriverOnline(nextState, { lat: fallback[0], lng: fallback[1] });
-      isOnline = nextState;
+      let coords = {};
+      if (isOnline && navigator.geolocation) {
+        try {
+          const pos = await new Promise((res, rej) =>
+            navigator.geolocation.getCurrentPosition(res, rej, { timeout: 4000 })
+          );
+          coords = { lat: pos.coords.latitude, lng: pos.coords.longitude };
+          currentDriverCoords = [pos.coords.latitude, pos.coords.longitude];
+        } catch {}
+      }
+      await DB.setDriverOnline(isOnline, coords);
       App.currentUser.isOnline = isOnline;
       sessionStorage.setItem('bukaride_user', JSON.stringify(App.currentUser));
-      if (isOnline) startDriverGpsTracking();
-      else stopDriverGpsTracking();
       updateToggleUI(isOnline);
-      App.toast(isOnline ? 'You are now online!' : 'You are now offline.', isOnline ? 'success' : 'info');
+
+      if (isOnline) {
+        startGpsBroadcast();
+        App.toast('You are now Online! Watching for ride requests.', 'success');
+        await pollRequests();
+      } else {
+        stopGpsBroadcast();
+        App.toast('You are now Offline.', 'error');
+      }
     } catch (e) {
+      isOnline = !isOnline;
       App.toast(e.message || 'Could not update status.', 'error');
     }
   };
 
-  window.showDashTab = function(tab, el) {
-    document.querySelectorAll('.tab-panel').forEach(p => p.style.display = 'none');
-    document.querySelectorAll('.side-link').forEach(l => l.classList.remove('active'));
-    const panel = document.getElementById('tab-' + tab);
-    if (panel) panel.style.display = 'block';
-    if (el) el.classList.add('active');
-  };
+  function updateToggleUI(online) {
+    const btn = document.getElementById('driverToggle');
+    const txt = document.getElementById('driverStatusText');
+    const sec = document.getElementById('rideRequestsSection');
+    if (!btn) return;
+    btn.classList.toggle('on', online);
+    txt.textContent = online ? 'Online — Accepting Rides' : 'Offline';
+    txt.style.color = online ? 'var(--green)' : 'var(--muted)';
+    sec.style.display = online ? 'block' : 'none';
+  }
 
   async function pollRequests() {
     const list = document.getElementById('rideRequestsList');
     if (!list) return;
     try {
-      const reqs = await DB.getPendingRideRequests();
-      if (reqs.length === 0) {
-        list.innerHTML = '<p class="empty-state">No pending requests yet. Listening...</p>';
-      } else {
-        list.innerHTML = reqs.map(r => `
-          <div class="ride-request-incoming" id="req_${r.id}">
-            <div class="rri-header">
-              <div class="rri-passenger">🧑 ${r.passengerName || 'Passenger'}</div>
-              <div class="rri-town">${r.town || ''}</div>
+      const requests = await DB.getPendingRideRequests();
+      if (!requests.length) {
+        list.innerHTML = '<p class="empty-msg">No ride requests right now. Stay online — requests appear here automatically.</p>';
+        return;
+      }
+      list.innerHTML = requests.map(r => `
+        <div class="ride-req-item" style="flex-direction:column;align-items:stretch;gap:0.65rem;">
+          <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:0.75rem;">
+            <div class="rri-info">
+              <div class="rri-passenger">🧑 ${r.passengerName || 'Passenger'} · <span class="rri-town">${r.town}</span></div>
+              <div class="rri-route"><span class="rri-from">📍 ${r.from}</span> <span class="rri-arrow">→</span> <span class="rri-to">🎯 ${r.to}</span></div>
             </div>
-            <div class="rri-route">
-              <span class="rri-from">📍 ${r.from}</span>
-              <span class="rri-arrow">→</span>
-              <span class="rri-to">🎯 ${r.to}</span>
-            </div>
-            <div id="reqMap_${r.id}" style="height:150px;width:100%;border-radius:8px;border:1px solid var(--border);margin:0.65rem 0;z-index:1;"></div>
-            <div class="rri-actions">
-              <button class="btn btn-driver btn-sm" onclick="acceptReq('${r.id}','${(r.passengerName||'Passenger').replace(/'/g,"\\'")}','${r.from.replace(/'/g,"\\'")}','${r.to.replace(/'/g,"\\'")}','${r.pickupLat || ''}','${r.pickupLng || ''}','${(r.town || '').replace(/'/g,"\\'")}','${(r.passengerPhone || '').replace(/'/g,"\\'")}')">Accept</button>
-            </div>
-          </div>`).join('');
+            <button class="btn btn-primary btn-sm" onclick="acceptReq('${r.id}', '${(r.passengerName || 'Passenger').replace(/'/g, "\\'")}', '${r.from.replace(/'/g, "\\'")}', '${r.to.replace(/'/g, "\\'")}', ${r.pickupLat ?? 'null'}, ${r.pickupLng ?? 'null'}, '${(r.town || 'Buka Town').replace(/'/g, "\\'")}', '${(r.passengerPhone || '').replace(/'/g, "\\'")}')">Accept</button>
+          </div>
+          <div id="reqPreviewMap-${r.id}" style="height:140px;width:100%;border-radius:10px;border:1px solid var(--border);z-index:1;"></div>
+        </div>`).join('');
 
-        for (const r of reqs) {
-          await renderDriverPassengerMap(
-            `reqMap_${r.id}`,
-            r.pickupLat,
-            r.pickupLng,
-            r.passengerName || 'Passenger',
-            r.from,
-            r.town
-          );
-        }
+      for (const r of requests) {
+        await renderDriverPassengerMap(
+          `reqPreviewMap-${r.id}`,
+          r.pickupLat,
+          r.pickupLng,
+          r.passengerName || 'Passenger',
+          r.from,
+          r.town
+        );
       }
     } catch (e) {
-      console.error(e);
+      list.innerHTML = '<p class="empty-msg">Waiting for ride requests...</p>';
     }
   }
 
@@ -1463,6 +1819,7 @@ Pages['driver-dashboard_init'] = async function() {
       await DB.acceptRide(reqId);
       App.toast('Ride accepted!', 'success');
       driverActiveMap = null;
+      hasFittedDriverBounds = false;
       document.getElementById('rideRequestsSection').style.display = 'none';
       const activeSection = document.getElementById('activeRideSection');
       const activeCard = document.getElementById('activeRideCard');
@@ -1473,12 +1830,18 @@ Pages['driver-dashboard_init'] = async function() {
             <div class="arc-passenger">🧑 ${name}</div>
             ${passengerPhone ? `<a href="tel:${passengerPhone}" class="btn btn-sm btn-outline" style="text-decoration:none;">📞 Call</a>` : ''}
           </div>
-          <div class="rri-route" style="margin:0.75rem 0">
+          <div id="driverPassengerDistance" style="font-size:0.82rem;font-weight:700;color:var(--green);margin-top:0.35rem;">📍 Tracking passenger live location...</div>
+          <div class="rri-route" style="margin:0.65rem 0">
             <span class="rri-from">📍 ${from}</span>
             <span class="rri-arrow">→</span>
             <span class="rri-to">🎯 ${to}</span>
           </div>
-          <div id="driverActiveRideMap" style="height:230px;width:100%;border-radius:10px;border:1px solid var(--border);margin-bottom:0.85rem;z-index:1;"></div>
+          <div id="driverMapWrap" style="position:relative;margin-bottom:0.85rem;z-index:1;">
+            <button type="button" onclick="toggleExpandedMap('driverMapWrap', this)" style="position:absolute;top:10px;right:10px;z-index:1000;background:#fff;border:1px solid #cbd5e1;border-radius:8px;padding:6px 10px;font-size:0.78rem;font-weight:700;cursor:pointer;box-shadow:0 2px 6px rgba(0,0,0,0.18);">
+              ⛶ Expand Map
+            </button>
+            <div id="driverActiveRideMap" style="height:56vh;min-height:380px;width:100%;border-radius:12px;border:1px solid var(--border);z-index:1;"></div>
+          </div>
           <button class="btn btn-primary btn-block" onclick="completeRide('${reqId}')">Mark as Complete ✓</button>
         </div>`;
 
@@ -1491,255 +1854,191 @@ Pages['driver-dashboard_init'] = async function() {
   window.completeRide = async function(reqId) {
     try {
       await DB.updateRideStatus(reqId, 'completed');
-      driverActiveMap = null;
       document.getElementById('activeRideSection').style.display = 'none';
-      document.getElementById('rideRequestsSection').style.display = 'block';
-      App.toast('Ride completed! Great work.', 'success');
-      pollRequests();
-      loadDriverRides();
+      driverActiveMap = null;
+      hasFittedDriverBounds = false;
+      if (isOnline) {
+        document.getElementById('rideRequestsSection').style.display = 'block';
+        await pollRequests();
+      }
+      await loadDriverRides();
+      App.toast('Ride completed! Great job.', 'success');
     } catch (e) {
-      App.toast(e.message || 'Failed to complete ride.', 'error');
-    }
-  };
-
-  window.selectRenewPlan = function(plan) {
-    window._renewPlan = plan;
-    document.getElementById('renewMonthly').classList.toggle('plan-opt--selected', plan === 'monthly');
-    document.getElementById('renewAnnual').classList.toggle('plan-opt--selected', plan === 'annual');
-  };
-  window._renewPlan = 'monthly';
-  window.goRenew = async function(role, userId) {
-    const prices = { monthly: 15, annual: 150 };
-    const plan = window._renewPlan;
-    try {
-      const data = await DB.createSubscriptionPayment({
-        refCode: App.genRef(role),
-        plan,
-        amount: prices[plan],
-        role,
-        town: App.currentUser.town
-      });
-      App.navigate('payment', { payment: data.payment, user: App.currentUser });
-    } catch (e) {
-      App.toast(e.message || 'Could not start renewal.', 'error');
+      App.toast(e.message || 'Failed to update ride status.', 'error');
     }
   };
 };
 
-// ─── ADMIN PANEL ──────────────────────────────────────────────────────────────
+function showDriverTab(name, btn) {
+  ['drive', 'trips', 'profile'].forEach(t => {
+    const el = document.getElementById('dtab-' + t);
+    if (el) el.style.display = t === name ? 'block' : 'none';
+  });
+  document.querySelectorAll('.sb-item').forEach(b => b.classList.remove('active'));
+  if (btn) btn.classList.add('active');
+}
+
+// ============================================================================
+// ADMIN PANEL (WITH MEMBER REMOVAL)
+// ============================================================================
 Pages['admin'] = function(user) {
   return `
-  <div class="dashboard">
-    <header class="dash-header">
-      <div class="dash-logo">buka<span>ride</span> <span class="admin-tag">Admin</span></div>
-      <div class="dash-user">
-        <span class="dash-name">${(user||{}).name || 'Admin'}</span>
-        <button class="btn btn-sm btn-ghost" data-logout>Sign out</button>
-      </div>
-    </header>
-
-    <div class="dash-body">
-      <div class="dash-sidebar">
-        <nav class="side-nav">
-          <a href="#" class="side-link active" onclick="adminTab('overview',this)">📊 Overview</a>
-          <a href="#" class="side-link" onclick="adminTab('pending',this)">⏳ Pending <span class="badge-count" id="adminPendingBadge" style="display:none">0</span></a>
-          <a href="#" class="side-link" onclick="adminTab('members',this)">👥 Members</a>
-          <a href="#" class="side-link" onclick="adminTab('rides',this)">🚕 Rides</a>
-        </nav>
-      </div>
-
-      <div class="dash-content">
-        <!-- OVERVIEW -->
-        <div id="atab-overview" class="tab-panel active">
-          <h2 class="tab-title">Overview</h2>
-          <div class="stats-grid" id="adminStatsGrid">
-            <div class="stat-card"><div class="stat-label">Active Passengers</div><div class="stat-val" id="statActivePass">—</div></div>
-            <div class="stat-card"><div class="stat-label">Active Drivers</div><div class="stat-val" id="statActiveDrv">—</div></div>
-            <div class="stat-card"><div class="stat-label">Pending Approvals</div><div class="stat-val" id="statPending">—</div></div>
-            <div class="stat-card"><div class="stat-label">Total Rides</div><div class="stat-val" id="statRides">—</div></div>
-            <div class="stat-card"><div class="stat-label">Buka Town</div><div class="stat-val" id="statBuka">—</div></div>
-            <div class="stat-card"><div class="stat-label">Arawa Town</div><div class="stat-val" id="statArawa">—</div></div>
-          </div>
-          <div class="section-heading" style="margin-top:2rem">Bank details to share</div>
-          <div class="bank-box">
-            <div class="bank-row"><span>Bank</span><strong>Bank South Pacific (BSP)</strong></div>
-            <div class="bank-row"><span>Account name</span><strong>BukaRide Ltd.</strong></div>
-            <div class="bank-row"><span>Account no.</span><strong>1000 2345 6789</strong></div>
-            <div class="bank-row"><span>Currency</span><strong>USD</strong></div>
-          </div>
+    ${renderNav(user)}
+    <div class="dash-layout">
+      <aside class="sidebar">
+        <div class="sb-nav">
+          <button class="sb-item active" onclick="showAdminTab('approvals', this)">⏳ Approvals <span class="badge" id="pendingBadge">0</span></button>
+          <button class="sb-item" onclick="showAdminTab('users', this)">👥 Members</button>
+          <button class="sb-item" onclick="showAdminTab('rides', this)">🚕 All Rides</button>
+        </div>
+      </aside>
+      <main class="dash-main">
+        <div class="admin-stats">
+          <div class="astat"><div class="astat-num" id="statPending">—</div><div class="astat-lbl">Pending Approvals</div></div>
+          <div class="astat"><div class="astat-num" id="statActive">—</div><div class="astat-lbl">Active Subscribers</div></div>
+          <div class="astat"><div class="astat-num" id="statDrivers">—</div><div class="astat-lbl">Active Drivers</div></div>
+          <div class="astat"><div class="astat-num" id="statRides">—</div><div class="astat-lbl">Total Rides</div></div>
         </div>
 
-        <!-- PENDING -->
-        <div id="atab-pending" class="tab-panel" style="display:none">
-          <h2 class="tab-title">Pending Payments</h2>
-          <p style="color:var(--muted);margin-bottom:1.5rem">Review submitted bank transfer proofs and approve or reject below.</p>
-          <div class="table-wrap">
-            <table class="data-table" id="pendingTable">
-              <thead>
-                <tr><th>Role</th><th>Name</th><th>Town</th><th>Plan</th><th>Amount</th><th>Ref</th><th>Submitted</th><th>Actions</th></tr>
-              </thead>
-              <tbody id="adminPendingBody"><tr><td colspan="8" style="text-align:center;color:var(--muted);padding:2rem">Loading...</td></tr></tbody>
-            </table>
-          </div>
+        <div id="atab-approvals">
+          <h2>Pending Payment Approvals</h2>
+          <div id="approvalsList"><p class="empty-msg">Loading pending approvals...</p></div>
         </div>
 
-        <!-- MEMBERS -->
-        <div id="atab-members" class="tab-panel" style="display:none">
-          <h2 class="tab-title">All Members</h2>
-          <div class="table-wrap">
-            <table class="data-table">
-              <thead>
-                <tr><th>Role</th><th>Name</th><th>Phone</th><th>Town</th><th>Status</th><th>Expires</th><th>Actions</th></tr>
-              </thead>
-              <tbody id="adminMembersBody"><tr><td colspan="7" style="text-align:center;color:var(--muted);padding:2rem">Loading...</td></tr></tbody>
-            </table>
-          </div>
+        <div id="atab-users" style="display:none">
+          <h2>All Registered Members</h2>
+          <div class="table-wrap" id="adminUsersTable"><p class="empty-msg">Loading members...</p></div>
         </div>
 
-        <!-- RIDES -->
-        <div id="atab-rides" class="tab-panel" style="display:none">
-          <h2 class="tab-title">Ride Requests</h2>
-          <div class="table-wrap">
-            <table class="data-table">
-              <thead><tr><th>From</th><th>To</th><th>Status</th><th>Date</th></tr></thead>
-              <tbody id="adminRidesBody"><tr><td colspan="4" style="text-align:center;color:var(--muted);padding:2rem">Loading...</td></tr></tbody>
-            </table>
-          </div>
+        <div id="atab-rides" style="display:none">
+          <h2>All Ride Requests</h2>
+          <div id="adminRidesList"><p class="empty-msg">Loading rides...</p></div>
         </div>
-      </div>
-    </div>
-  </div>`;
+      </main>
+    </div>`;
 };
 
 Pages['admin_init'] = async function() {
-  window.adminTab = function(tab, el) {
-    document.querySelectorAll('.tab-panel').forEach(p => p.style.display = 'none');
-    document.querySelectorAll('.side-link').forEach(l => l.classList.remove('active'));
-    const panel = document.getElementById('atab-' + tab);
-    if (panel) panel.style.display = 'block';
-    if (el) el.classList.add('active');
-  };
-
   async function loadAdminData() {
     try {
-      const { pending, users, rides } = await DB.getAdminDashboard();
-      const active = users.filter(u => u.subscriptionStatus === 'active');
+      const data = await DB.getAdminDashboard();
+      const pending = data.pending || [];
+      const users = data.users || [];
+      const rides = data.rides || [];
 
-      document.getElementById('statActivePass').textContent = active.filter(u => u.role === 'passenger').length;
-      document.getElementById('statActiveDrv').textContent = active.filter(u => u.role === 'driver').length;
+      const activeUsers = users.filter(u => u.subscriptionStatus === 'active');
+      const drivers = activeUsers.filter(u => u.role === 'driver');
+
+      document.getElementById('pendingBadge').textContent = pending.length;
       document.getElementById('statPending').textContent = pending.length;
+      document.getElementById('statActive').textContent = activeUsers.length;
+      document.getElementById('statDrivers').textContent = drivers.length;
       document.getElementById('statRides').textContent = rides.length;
-      document.getElementById('statBuka').textContent = users.filter(u => u.town === 'Buka Town').length;
-      document.getElementById('statArawa').textContent = users.filter(u => u.town === 'Arawa Town').length;
 
-      const badge = document.getElementById('adminPendingBadge');
-      if (pending.length > 0) {
-        badge.textContent = pending.length;
-        badge.style.display = 'inline-block';
-      } else {
-        badge.style.display = 'none';
-      }
-
-      document.getElementById('adminPendingBody').innerHTML = pending.map(p => `
-        <tr id="prow_${p.id}">
-          <td><span class="role-badge role-badge--${p.role}">${p.role}</span></td>
-          <td><strong>${p.name}</strong><br><small>${p.phone}</small></td>
-          <td>${p.town || '—'}</td>
-          <td><span class="plan-tag">${p.plan}</span></td>
-          <td><strong>$${p.amount}</strong></td>
-          <td><code class="ref-code">${p.refCode}</code></td>
-          <td>${App.formatDate(p.submittedAt)}</td>
-          <td>
-            <div class="action-btns">
-              <button class="btn btn-xs btn-approve" onclick="adminApprove('${p.id}')">Approve</button>
-              <button class="btn btn-xs btn-reject" onclick="adminReject('${p.id}')">Reject</button>
+      const appList = document.getElementById('approvalsList');
+      appList.innerHTML = pending.length ? pending.map(p => `
+        <div class="approval-card" id="app-${p.id}">
+          <div class="ac-header">
+            <div>
+              <div class="ac-name">${p.name} <span class="role-badge role-${p.role}">${p.role}</span></div>
+              <div class="ac-meta">${p.phone} · ${p.town || ''} · Submitted ${App.formatDate(p.submittedAt)}</div>
             </div>
-          </td>
-        </tr>`).join('') || '<tr><td colspan="8" style="text-align:center;color:var(--muted);padding:2rem">No pending payments</td></tr>';
+            <div class="ac-amount">PGK ${p.amount}<span class="ac-plan">${p.plan}</span></div>
+          </div>
+          <div class="ac-ref">Reference Code: <strong>${p.refCode}</strong></div>
+          <div class="ac-actions">
+            <button class="btn btn-primary" onclick="approvePayment('${p.id}')">✓ Approve &amp; Activate</button>
+            <button class="btn btn-outline" style="color:var(--coral);border-color:var(--coral)" onclick="rejectPayment('${p.id}')">✕ Reject</button>
+          </div>
+        </div>`).join('') : '<p class="empty-msg">All caught up! No pending payment approvals.</p>';
 
-      document.getElementById('adminMembersBody').innerHTML = users.map(u => `
-        <tr id="urow_${u.id}">
-          <td><span class="role-badge role-badge--${u.role}">${u.role}</span></td>
-          <td><strong>${u.name}</strong></td>
-          <td>${u.phone}</td>
-          <td>${u.town || '—'}</td>
-          <td><span class="status-dot ${u.subscriptionStatus === 'active' ? 'status-dot--active' : 'status-dot--pending'}">${u.subscriptionStatus || 'pending'}</span></td>
-          <td>${App.formatDate(u.subscriptionExpiry)}</td>
-          <td>
-            <button class="btn btn-xs btn-reject" id="delBtn_${u.id}" onclick="adminRemoveUser('${u.id}', '${(u.name || 'this member').replace(/'/g, "\\'")}')">Remove</button>
-          </td>
-        </tr>`).join('') || '<tr><td colspan="7" style="text-align:center;color:var(--muted);padding:2rem">No members yet</td></tr>';
+      document.getElementById('adminUsersTable').innerHTML = `
+        <table class="data-table">
+          <thead><tr><th>Name</th><th>Role</th><th>Town</th><th>Phone</th><th>Status</th><th>Expires</th><th>Action</th></tr></thead>
+          <tbody>
+            ${users.map(u => `
+              <tr id="member-row-${u.id}">
+                <td><strong>${u.name}</strong></td>
+                <td><span class="role-badge role-${u.role}">${u.role}</span></td>
+                <td>${u.town || '—'}</td>
+                <td>${u.phone}</td>
+                <td><span class="status-pill status-${u.subscriptionStatus}">${u.subscriptionStatus}</span></td>
+                <td>${App.formatDate(u.subscriptionExpiry)}</td>
+                <td>
+                  <button type="button" class="btn btn-sm btn-outline" style="color:var(--coral);border-color:var(--coral);padding:4px 10px;" onclick="removeMember('${u.id}', '${u.name.replace(/'/g, "\\'")}', this)">Remove</button>
+                </td>
+              </tr>`).join('')}
+          </tbody>
+        </table>`;
 
-      document.getElementById('adminRidesBody').innerHTML = rides.map(r => `
-        <tr>
-          <td>${r.from}</td>
-          <td>${r.to}</td>
-          <td><span class="status-dot ${r.status === 'completed' ? 'status-dot--active' : 'status-dot--pending'}">${r.status}</span></td>
-          <td>${App.formatDate(r.date)}</td>
-        </tr>`).join('') || '<tr><td colspan="4" style="text-align:center;color:var(--muted);padding:2rem">No rides yet</td></tr>';
-    } catch (e) {
-      App.toast(e.message || 'Failed to load admin data.', 'error');
+      document.getElementById('adminRidesList').innerHTML = rides.length
+        ? rides.map(r => renderRideItem(r)).join('')
+        : '<p class="empty-msg">No rides yet.</p>';
+    } catch (err) {
+      App.toast(err.message || 'Failed to load admin data.', 'error');
     }
   }
-  loadAdminData();
 
-  window.adminApprove = async function(payId) {
-    try {
-      await DB.reviewPayment(payId, 'approved');
-      const row = document.getElementById('prow_' + payId);
-      if (row) { row.innerHTML = `<td colspan="8" style="text-align:center;color:var(--green);padding:1rem">✓ Approved — account activated</td>`; }
-      App.toast('Payment approved and account activated!', 'success');
-      loadAdminData();
-    } catch (e) {
-      App.toast(e.message || 'Approval failed.', 'error');
-    }
-  };
-
-  window.adminReject = async function(payId) {
-    try {
-      await DB.reviewPayment(payId, 'rejected', 'Payment proof could not be verified.');
-      const row = document.getElementById('prow_' + payId);
-      if (row) { row.innerHTML = `<td colspan="8" style="text-align:center;color:var(--coral);padding:1rem">✗ Rejected</td>`; }
-      App.toast('Payment rejected.', 'error');
-      loadAdminData();
-    } catch (e) {
-      App.toast(e.message || 'Rejection failed.', 'error');
-    }
-  };
-
-  window.adminRemoveUser = async function(userId, userName) {
-    const btn = document.getElementById('delBtn_' + userId);
-    if (btn && !btn.dataset.confirming) {
-      btn.dataset.confirming = 'true';
-      btn.textContent = 'Confirm?';
-      setTimeout(() => {
-        if (btn && btn.dataset.confirming) {
-          delete btn.dataset.confirming;
-          btn.textContent = 'Remove';
-        }
-      }, 4000);
-      return;
-    }
-
-    try {
-      if (btn) {
-        delete btn.dataset.confirming;
-        btn.disabled = true;
-        btn.textContent = 'Removing...';
-      }
-      await DB.deleteUser(userId);
-      const row = document.getElementById('urow_' + userId);
-      if (row) {
-        row.innerHTML = `<td colspan="7" style="text-align:center;color:var(--coral);padding:1rem">✗ Removed ${userName}</td>`;
-      }
-      App.toast(`${userName} has been removed.`, 'info');
-      loadAdminData();
-    } catch (e) {
-      App.toast(e.message || 'Could not remove member.', 'error');
-      if (btn) {
-        btn.disabled = false;
-        btn.textContent = 'Remove';
-      }
-    }
-  };
+  window.reloadAdminDashboard = loadAdminData;
+  await loadAdminData();
 };
+
+function showAdminTab(name, btn) {
+  ['approvals', 'users', 'rides'].forEach(t => {
+    const el = document.getElementById('atab-' + t);
+    if (el) el.style.display = t === name ? 'block' : 'none';
+  });
+  document.querySelectorAll('.sb-item').forEach(b => b.classList.remove('active'));
+  if (btn) btn.classList.add('active');
+}
+
+async function approvePayment(payId) {
+  try {
+    await DB.reviewPayment(payId, 'approved');
+    App.toast('Subscription approved & activated!', 'success');
+    if (window.reloadAdminDashboard) await window.reloadAdminDashboard();
+  } catch (err) {
+    App.toast(err.message || 'Approval failed.', 'error');
+  }
+}
+
+async function rejectPayment(payId) {
+  try {
+    await DB.reviewPayment(payId, 'rejected', 'Payment proof rejected by admin');
+    App.toast('Payment rejected.', 'error');
+    if (window.reloadAdminDashboard) await window.reloadAdminDashboard();
+  } catch (err) {
+    App.toast(err.message || 'Rejection failed.', 'error');
+  }
+}
+
+async function removeMember(userId, name, btn) {
+  if (!btn.dataset.confirming) {
+    btn.dataset.confirming = '1';
+    btn.textContent = 'Confirm?';
+    btn.style.background = '#fee2e2';
+    setTimeout(() => {
+      if (btn && document.body.contains(btn)) {
+        delete btn.dataset.confirming;
+        btn.textContent = 'Remove';
+        btn.style.background = '';
+      }
+    }, 4000);
+    return;
+  }
+
+  btn.disabled = true;
+  btn.textContent = 'Removing...';
+
+  try {
+    await DB.deleteUser(userId);
+    App.toast(`${name} has been removed.`, 'success');
+    if (window.reloadAdminDashboard) await window.reloadAdminDashboard();
+  } catch (err) {
+    delete btn.dataset.confirming;
+    btn.disabled = false;
+    btn.textContent = 'Remove';
+    btn.style.background = '';
+    App.toast(err.message || 'Could not remove member.', 'error');
+  }
+}
