@@ -102,6 +102,26 @@ function attachMapLayers(L, mapInstance, defaultStyle = 'satellite', showControl
   }
 }
 
+// Reverse geocode coordinates into a readable place name or formatted coordinates
+async function reverseGeocodeLabel(lat, lng, fallbackTown) {
+  let placeLabel = `${fallbackTown} (${lat.toFixed(5)}, ${lng.toFixed(5)})`;
+  try {
+    const geoRes = await fetch(
+      `https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${lat}&lon=${lng}`,
+      { headers: { 'Accept-Language': 'en' } }
+    );
+    if (geoRes.ok) {
+      const geo = await geoRes.json();
+      const addr = geo.address || {};
+      const landmark = geo.name || addr.road || addr.suburb || addr.village || addr.town;
+      if (landmark) {
+        placeLabel = `${landmark}, ${fallbackTown}`;
+      }
+    }
+  } catch {}
+  return placeLabel;
+}
+
 // Resolve coordinates for a driver or ride, with slight offset if GPS is unavailable on desktop
 function getMarkerCoords(entity, town, index = 0) {
   const lat = parseFloat(entity.lat ?? entity.driverLat);
@@ -986,7 +1006,7 @@ async function checkApprovalStatus() {
 }
 
 // ============================================================================
-// PASSENGER DASHBOARD (AUTOMATIC GPS + FARE QUOTE APPROVAL + LIVE TRACKING)
+// PASSENGER DASHBOARD (AUTOMATIC GPS + TAP DESTINATION ON MAP + FARE APPROVAL)
 // ============================================================================
 Pages['passenger-dashboard'] = function(user) {
   const days = App.daysUntil(user.subscriptionExpiry);
@@ -1029,11 +1049,31 @@ Pages['passenger-dashboard'] = function(user) {
                 📡 Detecting exact GPS coordinates...
               </div>
               <div class="ri-divider"></div>
-              <div class="ri-row"><span class="stop-dot to"></span><input type="text" id="rideTo" placeholder="Where to?" /></div>
+              <div class="ri-row">
+                <span class="stop-dot to"></span>
+                <input type="text" id="rideTo" placeholder="Where to? (or tap Map →)" oninput="clearPickedDestinationCoords()" />
+                <button type="button" class="btn btn-sm btn-outline" id="pickDestMapBtn" onclick="toggleDestinationMapPicker()" title="Tap destination on map" style="padding:4px 9px;flex-shrink:0;font-weight:700;color:var(--teal-dark);border-color:var(--teal);">
+                  📍 Map
+                </button>
+              </div>
             </div>
+
+            <!-- Interactive Tap-to-Pick Destination Map Drawer -->
+            <div id="destPickerBox" style="display:none;margin-top:0.75rem;background:#f8fafc;border:1.5px solid var(--teal);border-radius:12px;padding:0.65rem;">
+              <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:0.45rem;gap:0.5rem;">
+                <span id="destPickerHint" style="font-size:0.78rem;font-weight:600;color:var(--teal-dark);">
+                  👆 Tap anywhere on the map to set your destination
+                </span>
+                <button type="button" onclick="toggleDestinationMapPicker(false)" style="background:none;border:none;font-size:0.8rem;font-weight:700;color:var(--teal-dark);cursor:pointer;">
+                  Done ✓
+                </button>
+              </div>
+              <div id="destPickerMap" style="height:240px;width:100%;border-radius:10px;border:1px solid var(--border);z-index:1;"></div>
+            </div>
+
             <div class="form-group" style="margin-top:0.75rem">
               <label>Town</label>
-              <select id="rideTown">
+              <select id="rideTown" onchange="recenterDestinationPickerMap()">
                 <option value="Buka Town" ${user.town==='Buka Town'?'selected':''}>Buka Town</option>
                 <option value="Arawa Town" ${user.town==='Arawa Town'?'selected':''}>Arawa Town</option>
               </select>
@@ -1131,11 +1171,97 @@ Pages['passenger-dashboard'] = function(user) {
 Pages['passenger-dashboard_init'] = async function() {
   let passengerMap = null;
   let driverMarkersLayer = null;
+  let destPickerMap = null;
+  let destPickerMarker = null;
   let activeTripId = null;
   let pollInterval = null;
   let passengerGpsWatchId = null;
   let hasFittedAcceptedBounds = false;
   let detectedPickupCoords = null;
+  let pickedDestinationCoords = null;
+
+  window.clearPickedDestinationCoords = function() {
+    pickedDestinationCoords = null;
+  };
+
+  window.recenterDestinationPickerMap = function() {
+    if (!destPickerMap) return;
+    const town = (document.getElementById('rideTown') || {}).value || 'Buka Town';
+    const center = TOWN_COORDS[town] || TOWN_COORDS['Buka Town'];
+    destPickerMap.setView(center, 15);
+  };
+
+  // Open/close the interactive tap-to-pick destination map
+  window.toggleDestinationMapPicker = async function(forceState) {
+    const box = document.getElementById('destPickerBox');
+    const btn = document.getElementById('pickDestMapBtn');
+    if (!box) return;
+
+    const shouldShow = typeof forceState === 'boolean' ? forceState : (box.style.display === 'none');
+    box.style.display = shouldShow ? 'block' : 'none';
+    if (btn) {
+      btn.style.background = shouldShow ? 'var(--teal-light)' : '';
+    }
+
+    if (!shouldShow) return;
+
+    const L = await ensureLeafletLoaded();
+    const town = (document.getElementById('rideTown') || {}).value || 'Buka Town';
+    const startCenter = pickedDestinationCoords
+      ? [pickedDestinationCoords.lat, pickedDestinationCoords.lng]
+      : (detectedPickupCoords
+          ? [detectedPickupCoords.lat, detectedPickupCoords.lng]
+          : (TOWN_COORDS[town] || TOWN_COORDS['Buka Town']));
+
+    if (!destPickerMap) {
+      destPickerMap = L.map('destPickerMap').setView(startCenter, 16);
+      attachMapLayers(L, destPickerMap, 'satellite', true);
+
+      // Show passenger's current pickup pin for reference
+      if (detectedPickupCoords) {
+        const pickupIcon = L.divIcon({
+          html: '<div style="font-size:20px;line-height:1;">📍</div>',
+          className: 'bkr-map-pin',
+          iconSize: [24, 24],
+          iconAnchor: [12, 22]
+        });
+        L.marker([detectedPickupCoords.lat, detectedPickupCoords.lng], { icon: pickupIcon })
+          .addTo(destPickerMap)
+          .bindPopup('Your Pickup Location');
+      }
+
+      destPickerMap.on('click', async (e) => {
+        const { lat, lng } = e.latlng;
+        pickedDestinationCoords = { lat, lng };
+        const selectedTown = (document.getElementById('rideTown') || {}).value || 'Buka Town';
+
+        const destIcon = L.divIcon({
+          html: '<div style="font-size:26px;line-height:1;filter:drop-shadow(0 2px 4px rgba(0,0,0,0.45));">🎯</div>',
+          className: 'bkr-dest-pin',
+          iconSize: [30, 30],
+          iconAnchor: [15, 28]
+        });
+
+        if (destPickerMarker) {
+          destPickerMarker.setLatLng([lat, lng]);
+        } else {
+          destPickerMarker = L.marker([lat, lng], { icon: destIcon }).addTo(destPickerMap);
+        }
+
+        const hint = document.getElementById('destPickerHint');
+        const toInput = document.getElementById('rideTo');
+        if (hint) hint.textContent = '📡 Finding place name...';
+        if (toInput) toInput.value = `${selectedTown} (${lat.toFixed(5)}, ${lng.toFixed(5)})`;
+
+        const label = await reverseGeocodeLabel(lat, lng, selectedTown);
+        if (toInput) toInput.value = label;
+        if (hint) hint.textContent = `✓ Destination pinned: ${label}`;
+        destPickerMarker.bindPopup(`<strong>🎯 Destination:</strong><br>${label}`).openPopup();
+      });
+    }
+
+    setTimeout(() => destPickerMap && destPickerMap.invalidateSize(), 150);
+  };
 
   // Continuously stream passenger's live GPS while an accepted trip is active
   function startPassengerLiveStream(rideId) {
@@ -1188,21 +1314,7 @@ Pages['passenger-dashboard_init'] = async function() {
         const nearestTown = distArawa < distBuka ? 'Arawa Town' : 'Buka Town';
         if (townSelect) townSelect.value = nearestTown;
 
-        let placeLabel = `${nearestTown} (${lat.toFixed(5)}, ${lng.toFixed(5)})`;
-        try {
-          const geoRes = await fetch(
-            `https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${lat}&lon=${lng}`,
-            { headers: { 'Accept-Language': 'en' } }
-          );
-          if (geoRes.ok) {
-            const geo = await geoRes.json();
-            const addr = geo.address || {};
-            const landmark = geo.name || addr.road || addr.suburb || addr.village || addr.town;
-            if (landmark) {
-              placeLabel = `${landmark}, ${nearestTown}`;
-            }
-          }
-        } catch {}
+        const placeLabel = await reverseGeocodeLabel(lat, lng, nearestTown);
 
         if (fromInput) fromInput.value = placeLabel;
         if (hintEl) {
@@ -1264,6 +1376,19 @@ Pages['passenger-dashboard_init'] = async function() {
     L.marker(pickupCenter, { icon: passengerIcon })
       .addTo(driverMarkersLayer)
       .bindPopup(`<strong>Your Location:</strong> ${activeRide.from}`);
+
+    if (activeRide.dropoffLat && activeRide.dropoffLng) {
+      const destCenter = [parseFloat(activeRide.dropoffLat), parseFloat(activeRide.dropoffLng)];
+      const destIcon = L.divIcon({
+        html: '<div style="font-size:24px;line-height:1;">🎯</div>',
+        className: 'bkr-dest-pin',
+        iconSize: [28, 28],
+        iconAnchor: [14, 26]
+      });
+      L.marker(destCenter, { icon: destIcon })
+        .addTo(driverMarkersLayer)
+        .bindPopup(`<strong>Destination:</strong> ${activeRide.to}`);
+    }
 
     const taxiIcon = L.divIcon({
       html: '<div style="font-size:26px;line-height:1;filter:drop-shadow(0 2px 4px rgba(0,0,0,0.4));">🚕</div>',
@@ -1504,6 +1629,17 @@ Pages['passenger-dashboard_init'] = async function() {
 
   window.reloadPassengerDashboard = loadPassengerData;
   window.getDetectedPickupCoords = () => detectedPickupCoords;
+  window.getPickedDestinationCoords = () => pickedDestinationCoords;
+  window.resetDestinationPicker = () => {
+    pickedDestinationCoords = null;
+    if (destPickerMarker && destPickerMap) {
+      destPickerMap.removeLayer(destPickerMarker);
+      destPickerMarker = null;
+    }
+    const box = document.getElementById('destPickerBox');
+    if (box) box.style.display = 'none';
+  };
+
   await loadPassengerData();
 
   pollInterval = setInterval(() => {
@@ -1545,6 +1681,7 @@ async function doRequestRide() {
   btn.textContent = 'Requesting ride...';
 
   const coords = typeof window.getDetectedPickupCoords === 'function' ? window.getDetectedPickupCoords() : null;
+  const destCoords = typeof window.getPickedDestinationCoords === 'function' ? window.getPickedDestinationCoords() : null;
 
   try {
     await DB.createRideRequest({
@@ -1552,9 +1689,12 @@ async function doRequestRide() {
       to,
       town,
       pickupLat: coords ? coords.lat : null,
-      pickupLng: coords ? coords.lng : null
+      pickupLng: coords ? coords.lng : null,
+      dropoffLat: destCoords ? destCoords.lat : null,
+      dropoffLng: destCoords ? destCoords.lng : null
     });
     document.getElementById('rideTo').value = '';
+    if (typeof window.resetDestinationPicker === 'function') window.resetDestinationPicker();
     App.toast('Ride requested! Waiting for driver fare quotes...', 'success');
     if (typeof window.reloadPassengerDashboard === 'function') {
       await window.reloadPassengerDashboard();
@@ -1658,7 +1798,7 @@ Pages['driver-dashboard_init'] = async function() {
   let hasFittedDriverBounds = false;
   updateToggleUI(isOnline);
 
-  async function renderDriverPassengerMap(mapContainerId, pickupLat, pickupLng, passengerName, pickupLabel, town) {
+  async function renderDriverPassengerMap(mapContainerId, pickupLat, pickupLng, passengerName, pickupLabel, town, dropoffLat = null, dropoffLng = null, dropoffLabel = '') {
     const L = await ensureLeafletLoaded();
     const mapEl = document.getElementById(mapContainerId);
     if (!mapEl) return;
@@ -1680,9 +1820,9 @@ Pages['driver-dashboard_init'] = async function() {
       const distMeters = currentDriverCoords ? calcDistanceMeters(currentDriverCoords, passCoords) : null;
       const distText = formatDistanceLabel(distMeters);
       const distBadge = document.getElementById('driverPassengerDistance');
-      const previewMap = L.map(mapContainerId, { zoomControl: false, dragging: false }).setView(passCoords, 16);
-      mapEl._bkrMap = previewMap;
-      attachMapLayers(L, previewMap, 'satellite', false);
+      if (distBadge) {
+        distBadge.textContent = distText ? `📍 Passenger is ${distText}` : '📍 Tracking passenger live location';
+      }
 
       const passengerIcon = L.divIcon({
         html: '<div style="font-size:26px;line-height:1;">🧑</div>',
@@ -1699,6 +1839,19 @@ Pages['driver-dashboard_init'] = async function() {
         setTimeout(() => {
           if (passengerMarker && driverActiveMap) passengerMarker.closePopup();
         }, 3500);
+      }
+
+      if (dropoffLat && dropoffLng) {
+        const destCoords = [parseFloat(dropoffLat), parseFloat(dropoffLng)];
+        const destIcon = L.divIcon({
+          html: '<div style="font-size:24px;line-height:1;">🎯</div>',
+          className: 'bkr-dest-pin',
+          iconSize: [28, 28],
+          iconAnchor: [14, 26]
+        });
+        L.marker(destCoords, { icon: destIcon })
+          .addTo(driverMapLayer)
+          .bindPopup(`<strong>🎯 Destination:</strong><br>${dropoffLabel || 'Drop-off'}`);
       }
 
       if (currentDriverCoords) {
@@ -1730,11 +1883,9 @@ Pages['driver-dashboard_init'] = async function() {
       if (mapEl._bkrMap) {
         mapEl._bkrMap.remove();
       }
-      const previewMap = L.map(mapContainerId, { zoomControl: false, dragging: false }).setView(passCoords, 15);
+      const previewMap = L.map(mapContainerId, { zoomControl: false, dragging: false }).setView(passCoords, 16);
       mapEl._bkrMap = previewMap;
-      L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
-        attribution: '© OpenStreetMap'
-      }).addTo(previewMap);
+      attachMapLayers(L, previewMap, 'satellite', false);
 
       const passengerIcon = L.divIcon({
         html: '<div style="font-size:22px;line-height:1;">📍</div>',
@@ -1745,6 +1896,20 @@ Pages['driver-dashboard_init'] = async function() {
       L.marker(passCoords, { icon: passengerIcon })
         .addTo(previewMap)
         .bindPopup(`<strong>${passengerName}</strong><br>${pickupLabel}`);
+
+      if (dropoffLat && dropoffLng) {
+        const destCoords = [parseFloat(dropoffLat), parseFloat(dropoffLng)];
+        const destIcon = L.divIcon({
+          html: '<div style="font-size:22px;line-height:1;">🎯</div>',
+          className: 'bkr-dest-pin',
+          iconSize: [26, 26],
+          iconAnchor: [13, 24]
+        });
+        L.marker(destCoords, { icon: destIcon })
+          .addTo(previewMap)
+          .bindPopup(`<strong>🎯 Destination:</strong><br>${dropoffLabel || 'Drop-off'}`);
+        previewMap.fitBounds([passCoords, destCoords], { padding: [25, 25], maxZoom: 16 });
+      }
     }
   }
 
@@ -1821,7 +1986,10 @@ Pages['driver-dashboard_init'] = async function() {
           activeRide.pickupLng,
           activeRide.passengerName || 'Passenger',
           activeRide.from,
-          activeRide.town
+          activeRide.town,
+          activeRide.dropoffLat,
+          activeRide.dropoffLng,
+          activeRide.to
         );
       } else if (activeSection && activeSection.style.display !== 'none') {
         activeSection.style.display = 'none';
@@ -1906,7 +2074,6 @@ Pages['driver-dashboard_init'] = async function() {
         return;
       }
 
-      // Preserve any fare amounts the driver is currently typing before re-rendering
       const savedDrafts = {};
       document.querySelectorAll('[id^="fareInput-"]').forEach(inp => {
         savedDrafts[inp.id] = inp.value;
@@ -1949,7 +2116,10 @@ Pages['driver-dashboard_init'] = async function() {
           r.pickupLng,
           r.passengerName || 'Passenger',
           r.from,
-          r.town
+          r.town,
+          r.dropoffLat,
+          r.dropoffLng,
+          r.to
         );
       }
     } catch (e) {
