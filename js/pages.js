@@ -1095,7 +1095,7 @@ Pages['passenger-dashboard'] = function(user) {
             <div id="assignedDriverBanner" style="display:none;background:#ecfdf5;border:1px solid #a7f3d0;border-radius:12px;padding:0.85rem;margin-bottom:0.85rem;">
               <div style="display:flex;justify-content:space-between;align-items:center;gap:0.75rem;">
                 <div>
-                  <div style="font-size:0.72rem;font-weight:700;color:#065f46;text-transform:uppercase;letter-spacing:0.5px;">Your Driver Is On The Way</div>
+                  <div id="assignedBannerSubtitle" style="font-size:0.72rem;font-weight:700;color:#065f46;text-transform:uppercase;letter-spacing:0.5px;">Your Driver Is On The Way</div>
                   <div id="assignedDriverName" style="font-weight:700;font-size:1.05rem;color:#0f172a;margin-top:0.15rem;"></div>
                   <div id="assignedDriverVehicle" style="font-size:0.85rem;color:#475569;"></div>
                   <div id="assignedRideFareLabel" style="font-size:0.85rem;font-weight:700;color:#065f46;margin-top:0.25rem;"></div>
@@ -1525,9 +1525,9 @@ Pages['passenger-dashboard_init'] = async function() {
           badge.style.color = '#065f46';
           if (offerCard) offerCard.style.display = 'none';
           driverCard.style.display = 'block';
-          const bannerTitle = driverCard.querySelector('div > div > div');
-          if (bannerTitle) {
-            bannerTitle.textContent = activeRide.status === 'in_progress'
+          const bannerSub = document.getElementById('assignedBannerSubtitle');
+          if (bannerSub) {
+            bannerSub.textContent = activeRide.status === 'in_progress'
               ? 'On Trip to Destination'
               : 'Your Driver Is On The Way';
           }
@@ -1707,14 +1707,17 @@ Pages['passenger-dashboard_init'] = async function() {
 function renderRideItem(r) {
   const fare = parseFloat(r.fareAmount);
   const fareStr = !isNaN(fare) && fare > 0 ? ` · PGK ${fare.toFixed(2)}` : '';
+  const statusLabel = r.status === 'fare_offered'
+    ? 'fare quote'
+    : (r.status === 'in_progress' ? 'on trip' : r.status);
   return `
     <div class="ride-item">
       <div class="ri-icon">🚕</div>
       <div class="ri-details">
         <div class="ri-route">${r.from} → ${r.to}</div>
-        <div class="ri-meta">${App.formatDate(r.date)} · ${r.status}${fareStr}${r.driverName ? ' · Driver: ' + r.driverName : ''}</div>
+        <div class="ri-meta">${App.formatDate(r.date)} · ${statusLabel}${fareStr}${r.driverName ? ' · Driver: ' + r.driverName : ''}</div>
       </div>
-      <span class="status-pill status-${r.status}">${r.status === 'fare_offered' ? 'fare quote' : r.status}</span>
+      <span class="status-pill status-${r.status}">${statusLabel}</span>
     </div>`;
 }
 
@@ -1769,7 +1772,7 @@ function showTab(name, btn) {
 }
 
 // ============================================================================
-// DRIVER DASHBOARD (WITH FARE QUOTING & EXPANDED LIVE PASSENGER TRACKING)
+// DRIVER DASHBOARD (FARE QUOTES + PICKED UP -> DESTINATION ROUTE)
 // ============================================================================
 Pages['driver-dashboard'] = function(user) {
   const days = App.daysUntil(user.subscriptionExpiry);
@@ -1795,6 +1798,61 @@ Pages['driver-dashboard'] = function(user) {
           <div class="dash-header">
             <div>
               <h2>Ready to drive, ${user.name.split(' ')[0]}? 🚕</h2>
+              <p class="online-count">Vehicle: ${user.vehicle || 'N/A'} · ${user.make || ''}</p>
+            </div>
+          </div>
+
+          <div class="online-toggle-card">
+            <div>
+              <div class="otc-label">Driver status</div>
+              <div class="otc-status" id="driverStatusText">Offline</div>
+            </div>
+            <button class="toggle-switch" id="driverToggle" onclick="toggleDriverOnline()">
+              <span class="toggle-knob"></span>
+            </button>
+          </div>
+
+          <div id="rideRequestsSection" style="display:none">
+            <div class="section-label">INCOMING RIDE REQUESTS</div>
+            <div id="rideRequestsList"><p class="empty-msg">Checking for requests...</p></div>
+          </div>
+
+          <div id="activeRideSection" style="display:none">
+            <div class="section-label">ACTIVE RIDE</div>
+            <div id="activeRideCard"></div>
+          </div>
+        </div>
+
+        <div id="dtab-trips" style="display:none">
+          <h2>Completed Trips</h2>
+          <div id="driverTripsList" style="margin-top:1rem"><p class="empty-msg">Loading trips...</p></div>
+        </div>
+
+        <div id="dtab-profile" style="display:none">
+          <h2>Driver Profile</h2>
+          <div class="profile-card">
+            <div class="pc-row"><span>Full Name</span><strong>${user.name}</strong></div>
+            <div class="pc-row"><span>Phone</span><strong>${user.phone}</strong></div>
+            <div class="pc-row"><span>Vehicle</span><strong>${user.vehicle || 'N/A'} · ${user.make || ''}</strong></div>
+            <div class="pc-row"><span>Town</span><strong>${user.town || 'Buka Town'}</strong></div>
+            <div class="pc-row"><span>Subscription</span><strong class="accent">Active · ${(user.subscriptionPlan || 'monthly').toUpperCase()}</strong></div>
+            <div class="pc-row"><span>Expires</span><strong>${App.formatDate(user.subscriptionExpiry)} (${days} days left)</strong></div>
+          </div>
+        </div>
+      </main>
+    </div>`;
+};
+
+Pages['driver-dashboard_init'] = async function() {
+  let isOnline = Boolean(App.currentUser && App.currentUser.isOnline);
+  let gpsWatchId = null;
+  let driverPollInterval = null;
+  let driverActiveMap = null;
+  let driverMapLayer = null;
+  let currentDriverCoords = null;
+  let hasFittedDriverBounds = false;
+  updateToggleUI(isOnline);
+
   async function renderDriverPassengerMap(mapContainerId, pickupLat, pickupLng, passengerName, pickupLabel, town, dropoffLat = null, dropoffLng = null, dropoffLabel = '', rideStatus = 'accepted') {
     const L = await ensureLeafletLoaded();
     const mapEl = document.getElementById(mapContainerId);
@@ -1820,6 +1878,7 @@ Pages['driver-dashboard'] = function(user) {
 
       const distBadge = document.getElementById('driverPassengerDistance');
 
+      // Stage 2: Passenger Picked Up (in_progress) -> Route to Destination
       if (rideStatus === 'in_progress') {
         const startCoords = currentDriverCoords || passCoords;
         const distMeters = destCoords ? calcDistanceMeters(startCoords, destCoords) : null;
@@ -1871,6 +1930,7 @@ Pages['driver-dashboard'] = function(user) {
         return;
       }
 
+      // Stage 1: En route to pick up passenger (accepted)
       const distMeters = currentDriverCoords ? calcDistanceMeters(currentDriverCoords, passCoords) : null;
       const distText = formatDistanceLabel(distMeters);
       if (distBadge) {
@@ -1981,6 +2041,21 @@ Pages['driver-dashboard'] = function(user) {
     if (gpsWatchId !== null && navigator.geolocation) {
       navigator.geolocation.clearWatch(gpsWatchId);
       gpsWatchId = null;
+    }
+  }
+
+  if (isOnline) startGpsBroadcast();
+
+  async function loadDriverRides() {
+    try {
+      const rides = await DB.getMyRides();
+      const tripsEl = document.getElementById('driverTripsList');
+      if (tripsEl) {
+        tripsEl.innerHTML = rides.length
+          ? [...rides].reverse().map(r => renderRideItem(r)).join('')
+          : '<p class="empty-msg">No trips completed yet.</p>';
+      }
+
       const activeRide = [...rides].reverse().find(r => r.status === 'accepted' || r.status === 'in_progress');
       const activeSection = document.getElementById('activeRideSection');
       const activeCard = document.getElementById('activeRideCard');
@@ -2188,6 +2263,22 @@ Pages['driver-dashboard'] = function(user) {
       App.toast('Please enter a valid fare amount in PGK.', 'error');
       return;
     }
+
+    if (btn) {
+      btn.disabled = true;
+      btn.textContent = 'Sending...';
+    }
+
+    try {
+      await DB.offerRideFare(reqId, fare);
+      App.toast(`Fare quote (PGK ${fare.toFixed(2)}) sent to passenger!`, 'success');
+      await pollRequests();
+    } catch (e) {
+      App.toast(e.message || 'Could not send fare quote.', 'error');
+    } finally {
+      if (btn) btn.disabled = false;
+    }
+  };
 
   window.markPassengerPickedUp = async function(reqId) {
     const btn = document.getElementById('driverTripActionBtn');
