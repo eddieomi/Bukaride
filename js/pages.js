@@ -24,6 +24,83 @@ function formatDistanceLabel(meters) {
   return meters < 1000 ? `${meters} m away` : `${(meters / 1000).toFixed(1)} km away`;
 }
 
+function formatRoadDistance(meters) {
+  if (meters === null || isNaN(meters)) return '';
+  return meters < 1000 ? `${Math.round(meters)} m` : `${(meters / 1000).toFixed(1)} km`;
+}
+
+function formatEtaDuration(seconds) {
+  if (seconds === null || isNaN(seconds)) return '';
+  const mins = Math.max(1, Math.round(seconds / 60));
+  if (mins < 60) return `${mins} min`;
+  const hrs = Math.floor(mins / 60);
+  const rem = mins % 60;
+  return rem ? `${hrs} hr ${rem} min` : `${hrs} hr`;
+}
+
+// Fetch real street-following route, road distance, and travel duration via OSRM (zero API key required)
+const _osrmRouteCache = new Map();
+async function fetchStreetRoute(startCoord, endCoord) {
+  if (!startCoord || !endCoord) return null;
+  const fallbackDist = calcDistanceMeters(startCoord, endCoord);
+  const fallbackDuration = fallbackDist ? Math.round(fallbackDist / 8.33) : null; // ~30 km/h town speed
+
+  // Round to ~20m grid so 3-second polling reuses cached road geometry smoothly without spamming OSRM
+  const key = `${startCoord[0].toFixed(4)},${startCoord[1].toFixed(4)}->${endCoord[0].toFixed(4)},${endCoord[1].toFixed(4)}`;
+  if (_osrmRouteCache.has(key)) {
+    return _osrmRouteCache.get(key);
+  }
+
+  try {
+    const url = `https://router.project-osrm.org/route/v1/driving/${startCoord[1]},${startCoord[0]};${endCoord[1]},${endCoord[0]}?overview=full&geometries=geojson`;
+    const res = await fetch(url);
+    if (res.ok) {
+      const data = await res.json();
+      if (data.routes && data.routes[0] && data.routes[0].geometry) {
+        const route = data.routes[0];
+        const coords = route.geometry.coordinates.map(([lng, lat]) => [lat, lng]);
+        const result = {
+          coords,
+          distanceMeters: Math.round(route.distance),
+          durationSeconds: Math.round(route.duration),
+          isRoadRoute: true
+        };
+        if (_osrmRouteCache.size > 40) _osrmRouteCache.clear();
+        _osrmRouteCache.set(key, result);
+        return result;
+      }
+    }
+  } catch {}
+
+  return {
+    coords: [startCoord, endCoord],
+    distanceMeters: fallbackDist,
+    durationSeconds: fallbackDuration,
+    isRoadRoute: false
+  };
+}
+
+// Display or update a Google Maps-style floating ETA & distance badge on a map container
+function setMapRoutePill(wrapperId, etaText, distText, subtitle = '') {
+  const wrap = document.getElementById(wrapperId);
+  if (!wrap) return;
+  let pill = wrap.querySelector('.bkr-route-pill');
+  if (!etaText && !distText) {
+    if (pill) pill.remove();
+    return;
+  }
+  if (!pill) {
+    pill = document.createElement('div');
+    pill.className = 'bkr-route-pill';
+    pill.style.cssText = 'position:absolute;top:10px;left:10px;z-index:1000;background:#ffffff;border:1.5px solid #0f766e;border-radius:10px;padding:6px 11px;box-shadow:0 3px 10px rgba(0,0,0,0.2);font-size:0.8rem;line-height:1.25;color:#0f172a;pointer-events:none;';
+    wrap.appendChild(pill);
+  }
+  pill.innerHTML = `
+    <div style="font-weight:800;color:#0f766e;font-size:0.88rem;">⏱️ ${etaText} <span style="color:#64748b;font-weight:600;">(${distText})</span></div>
+    ${subtitle ? `<div style="font-size:0.72rem;color:#475569;margin-top:2px;">${subtitle}</div>` : ''}
+  `;
+}
+
 // Toggle full-screen expanded mode on any live map wrapper
 window.toggleExpandedMap = function(wrapperId, btnEl) {
   const wrap = document.getElementById(wrapperId);
@@ -1395,31 +1472,75 @@ Pages['passenger-dashboard_init'] = async function() {
     if (activeRide.status === 'in_progress') {
       const coords = getMarkerCoords(activeRide, town, 0);
       const targetCenter = destCenter || pickupCenter;
-      const distMeters = destCenter ? calcDistanceMeters(coords, destCenter) : null;
-      const distText = formatDistanceLabel(distMeters);
+      const routeData = destCenter ? await fetchStreetRoute(coords, destCenter) : null;
+      const distText = routeData ? formatRoadDistance(routeData.distanceMeters) : '';
+      const etaText = routeData ? formatEtaDuration(routeData.durationSeconds) : '';
 
       const subEl = document.getElementById('trackerSubtitle');
       if (subEl) {
-        subEl.innerHTML = `En route to <strong>${activeRide.to}</strong>${distText ? ` · <strong style="color:var(--green)">${distText}</strong>` : ''}`;
+        subEl.innerHTML = `En route to <strong>${activeRide.to}</strong>${etaText ? ` · <strong style="color:var(--green)">${etaText} (${distText})</strong>` : ''}`;
       }
+      setMapRoutePill('passengerMapWrap', etaText, distText, 'To destination');
 
       L.marker(coords, { icon: taxiIcon })
         .addTo(driverMarkersLayer)
-        .bindPopup(`<strong>🚕 ${activeRide.driverName || 'Your Driver'}</strong><br>Heading to ${activeRide.to}${distText ? `<br><em>${distText}</em>` : ''}`);
+        .bindPopup(`<strong>🚕 ${activeRide.driverName || 'Your Driver'}</strong><br>Heading to ${activeRide.to}${etaText ? `<br><em>⏱️ ${etaText} (${distText})</em>` : ''}`);
 
-      if (destCenter) {
-        L.polyline([coords, destCenter], {
+      if (destCenter && routeData) {
+        L.polyline(routeData.coords, {
           color: '#0f766e',
           weight: 5,
-          opacity: 0.9
+          opacity: 0.92
         }).addTo(driverMarkersLayer);
       }
 
       if (hasFittedAcceptedBounds !== 'in_progress') {
-        passengerMap.fitBounds([coords, targetCenter], { padding: [45, 45], maxZoom: 16 });
+        const fitPoints = routeData && routeData.coords.length > 1 ? routeData.coords : [coords, targetCenter];
+        passengerMap.fitBounds(fitPoints, { padding: [45, 45], maxZoom: 16 });
         hasFittedAcceptedBounds = 'in_progress';
       }
     } else if (activeRide.status === 'accepted') {
+      const passengerIcon = L.divIcon({
+        html: '<div style="font-size:24px;line-height:1;">📍</div>',
+        className: 'bkr-map-pin',
+        iconSize: [28, 28],
+        iconAnchor: [14, 26]
+      });
+      L.marker(pickupCenter, { icon: passengerIcon })
+        .addTo(driverMarkersLayer)
+        .bindPopup(`<strong>Your Location:</strong> ${activeRide.from}`);
+
+      const coords = getMarkerCoords(activeRide, town, 0);
+      const routeData = await fetchStreetRoute(coords, pickupCenter);
+      const distText = routeData ? formatRoadDistance(routeData.distanceMeters) : '';
+      const etaText = routeData ? formatEtaDuration(routeData.durationSeconds) : '';
+
+      const subEl = document.getElementById('trackerSubtitle');
+      if (subEl) {
+        subEl.innerHTML = `Driver arriving${etaText ? ` in <strong style="color:var(--green)">${etaText} (${distText})</strong>` : ''}`;
+      }
+      setMapRoutePill('passengerMapWrap', etaText, distText, 'Driver pickup ETA');
+
+      L.marker(coords, { icon: taxiIcon })
+        .addTo(driverMarkersLayer)
+        .bindPopup(`<strong>🚕 ${activeRide.driverName || 'Your Driver'}</strong><br>${activeRide.driverVehicle || 'Taxi'}${etaText ? `<br><em>⏱️ ${etaText} (${distText})</em>` : ''}`)
+        .openPopup();
+
+      L.polyline(routeData ? routeData.coords : [coords, pickupCenter], {
+        color: '#0f766e',
+        weight: 4,
+        dashArray: '8, 8',
+        opacity: 0.88
+      }).addTo(driverMarkersLayer);
+
+      if (hasFittedAcceptedBounds !== 'accepted') {
+        const fitPoints = routeData && routeData.coords.length > 1 ? routeData.coords : [pickupCenter, coords];
+        passengerMap.fitBounds(fitPoints, { padding: [45, 45], maxZoom: 16 });
+        hasFittedAcceptedBounds = 'accepted';
+      }
+    } else {
+      hasFittedAcceptedBounds = false;
+      setMapRoutePill('passengerMapWrap', '', '');
       const passengerIcon = L.divIcon({
         html: '<div style="font-size:24px;line-height:1;">📍</div>',
         className: 'bkr-map-pin',
@@ -1882,13 +2003,16 @@ Pages['driver-dashboard_init'] = async function() {
       // Stage 2: Passenger Picked Up (in_progress) -> Route to Destination
       if (rideStatus === 'in_progress') {
         const startCoords = currentDriverCoords || passCoords;
-        const distMeters = destCoords ? calcDistanceMeters(startCoords, destCoords) : null;
-        const distText = formatDistanceLabel(distMeters);
+        const routeData = destCoords ? await fetchStreetRoute(startCoords, destCoords) : null;
+        const distText = routeData ? formatRoadDistance(routeData.distanceMeters) : '';
+        const etaText = routeData ? formatEtaDuration(routeData.durationSeconds) : '';
+
         if (distBadge) {
           distBadge.textContent = destCoords
-            ? `🎯 Destination: ${dropoffLabel}${distText ? ' · ' + distText : ''}`
+            ? `🎯 ${dropoffLabel}${etaText ? ` · ⏱️ ${etaText} (${distText})` : ''}`
             : `🎯 Heading to destination: ${dropoffLabel}`;
         }
+        setMapRoutePill('driverMapWrap', etaText, distText, 'To drop-off');
 
         const taxiIcon = L.divIcon({
           html: '<div style="font-size:26px;line-height:1;">🚕</div>',
@@ -1900,7 +2024,7 @@ Pages['driver-dashboard_init'] = async function() {
           .addTo(driverMapLayer)
           .bindPopup(`<strong>🚕 Your Taxi (with ${passengerName})</strong>`);
 
-        if (destCoords) {
+        if (destCoords && routeData) {
           const destIcon = L.divIcon({
             html: '<div style="font-size:28px;line-height:1;filter:drop-shadow(0 2px 4px rgba(0,0,0,0.45));">🎯</div>',
             className: 'bkr-dest-pin',
@@ -1909,12 +2033,12 @@ Pages['driver-dashboard_init'] = async function() {
           });
           const destMarker = L.marker(destCoords, { icon: destIcon })
             .addTo(driverMapLayer)
-            .bindPopup(`<strong>🎯 Destination:</strong><br>${dropoffLabel || 'Drop-off'}${distText ? `<br><em>${distText}</em>` : ''}`);
+            .bindPopup(`<strong>🎯 Destination:</strong><br>${dropoffLabel || 'Drop-off'}${etaText ? `<br><em>⏱️ ${etaText} (${distText})</em>` : ''}`);
 
-          L.polyline([startCoords, destCoords], {
+          L.polyline(routeData.coords, {
             color: '#0f766e',
             weight: 5,
-            opacity: 0.9
+            opacity: 0.92
           }).addTo(driverMapLayer);
 
           if (hasFittedDriverBounds !== 'in_progress') {
@@ -1922,7 +2046,8 @@ Pages['driver-dashboard_init'] = async function() {
             setTimeout(() => {
               if (destMarker && driverActiveMap) destMarker.closePopup();
             }, 3500);
-            driverActiveMap.fitBounds([startCoords, destCoords], { padding: [45, 45], maxZoom: 16 });
+            const fitPoints = routeData.coords.length > 1 ? routeData.coords : [startCoords, destCoords];
+            driverActiveMap.fitBounds(fitPoints, { padding: [45, 45], maxZoom: 16 });
             hasFittedDriverBounds = 'in_progress';
           }
         } else {
@@ -1932,11 +2057,14 @@ Pages['driver-dashboard_init'] = async function() {
       }
 
       // Stage 1: En route to pick up passenger (accepted)
-      const distMeters = currentDriverCoords ? calcDistanceMeters(currentDriverCoords, passCoords) : null;
-      const distText = formatDistanceLabel(distMeters);
+      const pickupRouteData = currentDriverCoords ? await fetchStreetRoute(currentDriverCoords, passCoords) : null;
+      const distText = pickupRouteData ? formatRoadDistance(pickupRouteData.distanceMeters) : '';
+      const etaText = pickupRouteData ? formatEtaDuration(pickupRouteData.durationSeconds) : '';
+
       if (distBadge) {
-        distBadge.textContent = distText ? `📍 Passenger is ${distText}` : '📍 Tracking passenger live location';
+        distBadge.textContent = etaText ? `📍 Passenger pickup · ⏱️ ${etaText} (${distText})` : '📍 Tracking passenger live location';
       }
+      setMapRoutePill('driverMapWrap', etaText, distText, 'To passenger pickup');
 
       const passengerIcon = L.divIcon({
         html: '<div style="font-size:26px;line-height:1;">🧑</div>',
@@ -1946,7 +2074,7 @@ Pages['driver-dashboard_init'] = async function() {
       });
       const passengerMarker = L.marker(passCoords, { icon: passengerIcon })
         .addTo(driverMapLayer)
-        .bindPopup(`<strong>🧑 ${passengerName}</strong><br>Pickup: ${pickupLabel}${distText ? `<br><em>${distText}</em>` : ''}`);
+        .bindPopup(`<strong>🧑 ${passengerName}</strong><br>Pickup: ${pickupLabel}${etaText ? `<br><em>⏱️ ${etaText} (${distText})</em>` : ''}`);
 
       if (hasFittedDriverBounds !== 'accepted') {
         passengerMarker.openPopup();
@@ -1978,15 +2106,16 @@ Pages['driver-dashboard_init'] = async function() {
           .addTo(driverMapLayer)
           .bindPopup('<strong>🚕 Your Taxi</strong>');
 
-        L.polyline([currentDriverCoords, passCoords], {
+        L.polyline(pickupRouteData ? pickupRouteData.coords : [currentDriverCoords, passCoords], {
           color: '#0f766e',
           weight: 4,
           dashArray: '8, 8',
-          opacity: 0.85
+          opacity: 0.88
         }).addTo(driverMapLayer);
 
         if (hasFittedDriverBounds !== 'accepted') {
-          driverActiveMap.fitBounds([passCoords, currentDriverCoords], { padding: [45, 45], maxZoom: 16 });
+          const fitPoints = pickupRouteData && pickupRouteData.coords.length > 1 ? pickupRouteData.coords : [passCoords, currentDriverCoords];
+          driverActiveMap.fitBounds(fitPoints, { padding: [45, 45], maxZoom: 16 });
           hasFittedDriverBounds = 'accepted';
         }
       } else {
