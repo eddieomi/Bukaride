@@ -235,8 +235,13 @@ async function initSocialAuthUI(defaultRole = 'passenger') {
               const town = townEl ? townEl.value : 'Buka Town';
               const res = await DB.loginWithGoogle(response.credential, { role, town });
               App.currentUser = res.user;
-              App.toast('Signed in with Google!', 'success');
-              App.route();
+              if (res.isNewUser || (res.user && res.user.subscriptionStatus !== 'active')) {
+                App.toast('Account created! Please complete your subscription payment.', 'success');
+                App.navigate('payment-proof');
+              } else {
+                App.toast('Signed in with Google!', 'success');
+                App.route();
+              }
             } catch (err) {
               App.toast(err.message || 'Google sign-in failed.', 'error');
             }
@@ -300,8 +305,13 @@ async function initSocialAuthUI(defaultRole = 'passenger') {
           const town = townEl ? townEl.value : 'Buka Town';
           const res = await DB.loginWithFacebook(response.authResponse.accessToken, { role, town });
           App.currentUser = res.user;
-          App.toast('Signed in with Facebook!', 'success');
-          App.route();
+          if (res.isNewUser || (res.user && res.user.subscriptionStatus !== 'active')) {
+            App.toast('Account created! Please complete your subscription payment.', 'success');
+            App.navigate('payment-proof');
+          } else {
+            App.toast('Signed in with Facebook!', 'success');
+            App.route();
+          }
         } catch (err) {
           App.toast(err.message || 'Facebook sign-in failed.', 'error');
         }
@@ -374,8 +384,13 @@ async function initSocialAuthUI(defaultRole = 'passenger') {
       const res = await DB.verifyWhatsAppOtp(phone, code, { name, role, town });
       App.currentUser = res.user;
       window.closeWhatsAppModal();
-      App.toast('Signed in with WhatsApp!', 'success');
-      App.route();
+      if (res.isNewUser || (res.user && res.user.subscriptionStatus !== 'active')) {
+        App.toast('Account created! Please complete your subscription payment.', 'success');
+        App.navigate('payment-proof');
+      } else {
+        App.toast('Signed in with WhatsApp!', 'success');
+        App.route();
+      }
     } catch (err) {
       errEl.textContent = err.message || 'Invalid verification code.';
       errEl.style.display = 'block';
@@ -945,13 +960,26 @@ Pages['payment-proof'] = function(user) {
       <div class="auth-card auth-card-wide">
         <div class="step-pill">Step 2 of 2 — Bank Transfer &amp; Receipt Upload</div>
         <h2>Complete Your Subscription</h2>
-        <p class="auth-sub">Transfer <strong>PGK ${amount}</strong> to BukaRide's BSP account, then upload your receipt below.</p>
+        <p class="auth-sub">Transfer <strong id="payAmountText">PGK ${amount}</strong> to BukaRide's BSP account, then upload your receipt below.</p>
+
+        ${!data.paymentId ? `
+        <div class="form-group">
+          <label>Select Subscription Plan</label>
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:0.6rem;">
+            <button type="button" id="payPlanMonthlyBtn" class="role-tab ${plan==='monthly'?'active':''}" onclick="switchProofPlan('monthly')">
+              Monthly (PGK ${role==='driver'?150:15})
+            </button>
+            <button type="button" id="payPlanAnnualBtn" class="role-tab ${plan==='annual'?'active':''}" onclick="switchProofPlan('annual')">
+              Annual (PGK ${role==='driver'?1500:150})
+            </button>
+          </div>
+        </div>` : ''}
 
         <div class="transfer-box">
           <div class="tb-row"><span>Bank</span><strong>Bank South Pacific (BSP)</strong></div>
           <div class="tb-row"><span>Account Name</span><strong>BukaRide Services PNG</strong></div>
           <div class="tb-row"><span>Account Number</span><strong>7014 8823 91</strong></div>
-          <div class="tb-row"><span>Amount Due</span><strong class="accent">PGK ${amount} (${plan})</strong></div>
+          <div class="tb-row"><span>Amount Due</span><strong class="accent" id="payDueLabel">PGK ${amount} (${plan})</strong></div>
           <div class="tb-row ref-row">
             <span>Your Reference Code</span>
             <div class="ref-copy">
@@ -979,6 +1007,23 @@ Pages['payment-proof'] = function(user) {
       </div>
     </div>`;
 };
+
+function switchProofPlan(newPlan) {
+  const role = (App.currentUser && App.currentUser.role) || 'passenger';
+  const amount = role === 'driver' ? (newPlan === 'annual' ? 1500 : 150) : (newPlan === 'annual' ? 150 : 15);
+  if (window._payData) {
+    window._payData.plan = newPlan;
+    window._payData.amount = amount;
+  }
+  const mBtn = document.getElementById('payPlanMonthlyBtn');
+  const aBtn = document.getElementById('payPlanAnnualBtn');
+  if (mBtn) mBtn.classList.toggle('active', newPlan === 'monthly');
+  if (aBtn) aBtn.classList.toggle('active', newPlan === 'annual');
+  const amtTxt = document.getElementById('payAmountText');
+  const dueLbl = document.getElementById('payDueLabel');
+  if (amtTxt) amtTxt.textContent = `PGK ${amount}`;
+  if (dueLbl) dueLbl.textContent = `PGK ${amount} (${newPlan})`;
+}
 
 function copyRef() {
   const txt = document.getElementById('refCodeText').textContent;
@@ -1055,16 +1100,16 @@ Pages['pending-approval'] = function(user) {
     <div class="auth-wrap">
       <div class="auth-card" style="text-align:center">
         <div class="pending-icon">⏳</div>
-        <h2>Subscription Under Review</h2>
-        <p class="auth-sub">Thank you, <strong>${user ? user.name : ''}</strong>! We have received your registration and payment proof.</p>
+        <h2>Subscription Activation Required</h2>
+        <p class="auth-sub">Welcome, <strong>${user ? user.name : ''}</strong>! Your account is currently pending subscription verification.</p>
         <div class="pending-steps">
           <div class="ps-item done">✓ Account created</div>
-          <div class="ps-item done">✓ Receipt uploaded</div>
+          <div class="ps-item active">📎 Upload your BSP transfer receipt if you haven't yet</div>
           <div class="ps-item active">⏳ Admin verification in progress</div>
         </div>
-        <p style="font-size:0.88rem;color:var(--muted);margin:1.25rem 0">Our team verifies BSP transfers promptly. Once approved, you'll have full access to BukaRide.</p>
-        <button class="btn btn-primary btn-block" id="checkStatusBtn" onclick="checkApprovalStatus()">Check Approval Status</button>
-        <button class="btn btn-outline btn-block" style="margin-top:0.65rem" onclick="App.navigate('payment-proof')">Re-upload Receipt</button>
+        <p style="font-size:0.88rem;color:var(--muted);margin:1.25rem 0">Haven't uploaded your payment receipt yet? Tap below to select your plan and upload your BSP transfer proof.</p>
+        <button class="btn btn-primary btn-block" onclick="App.navigate('payment-proof')">📎 Upload Payment Receipt →</button>
+        <button class="btn btn-outline btn-block" style="margin-top:0.65rem" id="checkStatusBtn" onclick="checkApprovalStatus()">Check Approval Status</button>
       </div>
     </div>`;
 };
@@ -2479,6 +2524,22 @@ Pages['admin'] = function(user) {
           <h2>All Ride Requests</h2>
           <div id="adminRidesList"><p class="empty-msg">Loading rides...</p></div>
         </div>
+
+        <!-- Payment Proof Attachment Preview Modal -->
+        <div id="proofViewerModal" style="display:none;position:fixed;inset:0;background:rgba(15,23,42,0.72);z-index:10000;align-items:center;justify-content:center;padding:1rem;">
+          <div style="background:#fff;border-radius:16px;max-width:620px;width:100%;max-height:90vh;display:flex;flex-direction:column;overflow:hidden;box-shadow:0 24px 48px rgba(0,0,0,0.28);">
+            <div style="display:flex;justify-content:space-between;align-items:center;padding:1rem 1.25rem;border-bottom:1px solid var(--border);">
+              <div>
+                <h3 id="pvTitle" style="margin:0;font-size:1.05rem;">Payment Receipt</h3>
+                <div id="pvSubtitle" style="font-size:0.8rem;color:var(--muted);"></div>
+              </div>
+              <button type="button" onclick="closeProofViewer()" style="background:none;border:none;font-size:1.4rem;cursor:pointer;color:var(--muted);">✕</button>
+            </div>
+            <div id="pvBody" style="padding:1.25rem;overflow:auto;text-align:center;background:#f8fafc;flex:1;">
+              <p class="empty-msg">Loading attachment...</p>
+            </div>
+          </div>
+        </div>
       </main>
     </div>`;
 };
@@ -2510,7 +2571,12 @@ Pages['admin_init'] = async function() {
             </div>
             <div class="ac-amount">PGK ${p.amount}<span class="ac-plan">${p.plan}</span></div>
           </div>
-          <div class="ac-ref">Reference Code: <strong>${p.refCode}</strong></div>
+          <div class="ac-ref" style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:0.5rem;">
+            <span>Reference Code: <strong>${p.refCode}</strong></span>
+            ${p.hasProof
+              ? `<button type="button" class="btn btn-sm btn-outline" style="border-color:var(--teal);color:var(--teal-dark);font-weight:700;" onclick="viewPaymentProof('${p.id}', '${p.name.replace(/'/g, "\\'")}', '${p.refCode}')">📎 View Receipt Attachment</button>`
+              : `<span style="font-size:0.78rem;color:var(--coral);font-weight:600;">⚠️ No receipt attached</span>`}
+          </div>
           <div class="ac-actions">
             <button class="btn btn-primary" onclick="approvePayment('${p.id}')">✓ Approve &amp; Activate</button>
             <button class="btn btn-outline" style="color:var(--coral);border-color:var(--coral)" onclick="rejectPayment('${p.id}')">✕ Reject</button>
@@ -2565,6 +2631,35 @@ async function approvePayment(payId) {
   } catch (err) {
     App.toast(err.message || 'Approval failed.', 'error');
   }
+}
+
+async function viewPaymentProof(payId, userName, refCode) {
+  const modal = document.getElementById('proofViewerModal');
+  const titleEl = document.getElementById('pvTitle');
+  const subEl = document.getElementById('pvSubtitle');
+  const bodyEl = document.getElementById('pvBody');
+  if (!modal) return;
+
+  titleEl.textContent = `Receipt — ${userName}`;
+  subEl.textContent = `Reference: ${refCode}`;
+  bodyEl.innerHTML = '<p class="empty-msg">Loading uploaded attachment...</p>';
+  modal.style.display = 'flex';
+
+  try {
+    const res = await DB.getPaymentProof(payId);
+    if (res.proofMimeType === 'application/pdf') {
+      bodyEl.innerHTML = `<iframe src="${res.proofData}" style="width:100%;height:65vh;border:none;border-radius:8px;"></iframe>`;
+    } else {
+      bodyEl.innerHTML = `<img src="${res.proofData}" alt="Payment Receipt" style="max-width:100%;max-height:68vh;border-radius:10px;box-shadow:0 4px 14px rgba(0,0,0,0.12);" />`;
+    }
+  } catch (err) {
+    bodyEl.innerHTML = `<div class="alert alert-error">${err.message || 'Could not load attachment.'}</div>`;
+  }
+}
+
+function closeProofViewer() {
+  const modal = document.getElementById('proofViewerModal');
+  if (modal) modal.style.display = 'none';
 }
 
 async function rejectPayment(payId) {
