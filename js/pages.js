@@ -1851,6 +1851,7 @@ Pages['driver-dashboard_init'] = async function() {
   let driverMapLayer = null;
   let currentDriverCoords = null;
   let hasFittedDriverBounds = false;
+  let lastRenderedReqSignature = '';
   updateToggleUI(isOnline);
 
   async function renderDriverPassengerMap(mapContainerId, pickupLat, pickupLng, passengerName, pickupLabel, town, dropoffLat = null, dropoffLng = null, dropoffLabel = '', rideStatus = 'accepted') {
@@ -1992,12 +1993,18 @@ Pages['driver-dashboard_init'] = async function() {
         driverActiveMap.setView(passCoords, 15);
       }
     } else {
-      if (mapEl._bkrMap) {
-        mapEl._bkrMap.remove();
+      // Reuse existing preview map instance if already initialized so satellite tiles never flicker
+      let previewMap = mapEl._bkrMap;
+      let previewLayer = mapEl._bkrLayer;
+      if (!previewMap) {
+        previewMap = L.map(mapContainerId, { zoomControl: false, dragging: false }).setView(passCoords, 16);
+        attachMapLayers(L, previewMap, 'satellite', false);
+        previewLayer = L.layerGroup().addTo(previewMap);
+        mapEl._bkrMap = previewMap;
+        mapEl._bkrLayer = previewLayer;
+      } else {
+        previewLayer.clearLayers();
       }
-      const previewMap = L.map(mapContainerId, { zoomControl: false, dragging: false }).setView(passCoords, 16);
-      mapEl._bkrMap = previewMap;
-      attachMapLayers(L, previewMap, 'satellite', false);
 
       const passengerIcon = L.divIcon({
         html: '<div style="font-size:22px;line-height:1;">📍</div>',
@@ -2006,21 +2013,23 @@ Pages['driver-dashboard_init'] = async function() {
         iconAnchor: [13, 24]
       });
       L.marker(passCoords, { icon: passengerIcon })
-        .addTo(previewMap)
+        .addTo(previewLayer)
         .bindPopup(`<strong>${passengerName}</strong><br>${pickupLabel}`);
 
       if (dropoffLat && dropoffLng) {
-        const destCoords = [parseFloat(dropoffLat), parseFloat(dropoffLng)];
+        const dCoords = [parseFloat(dropoffLat), parseFloat(dropoffLng)];
         const destIcon = L.divIcon({
           html: '<div style="font-size:22px;line-height:1;">🎯</div>',
           className: 'bkr-dest-pin',
           iconSize: [26, 26],
           iconAnchor: [13, 24]
         });
-        L.marker(destCoords, { icon: destIcon })
-          .addTo(previewMap)
+        L.marker(dCoords, { icon: destIcon })
+          .addTo(previewLayer)
           .bindPopup(`<strong>🎯 Destination:</strong><br>${dropoffLabel || 'Drop-off'}`);
-        previewMap.fitBounds([passCoords, destCoords], { padding: [25, 25], maxZoom: 16 });
+        previewMap.fitBounds([passCoords, dCoords], { padding: [25, 25], maxZoom: 16 });
+      } else {
+        previewMap.setView(passCoords, 16);
       }
     }
   }
@@ -2064,6 +2073,7 @@ Pages['driver-dashboard_init'] = async function() {
       if (activeRide && activeSection && activeCard) {
         if (reqSection) reqSection.style.display = 'none';
         activeSection.style.display = 'block';
+        lastRenderedReqSignature = '';
 
         const isPickedUp = activeRide.status === 'in_progress';
 
@@ -2122,6 +2132,7 @@ Pages['driver-dashboard_init'] = async function() {
         activeSection.style.display = 'none';
         driverActiveMap = null;
         hasFittedDriverBounds = false;
+        lastRenderedReqSignature = '';
         if (isOnline && reqSection) reqSection.style.display = 'block';
       }
     } catch (e) {
@@ -2130,20 +2141,19 @@ Pages['driver-dashboard_init'] = async function() {
   }
 
   await loadDriverRides();
-  if (isOnline) await pollRequests();
+  if (isOnline) await pollRequests(true);
 
-  driverPollInterval = setInterval(() => {
+  driverPollInterval = setInterval(async () => {
     if (!document.getElementById('driverToggle')) {
       clearInterval(driverPollInterval);
       return;
     }
+    await loadDriverRides();
     const activeSection = document.getElementById('activeRideSection');
-    if (activeSection && activeSection.style.display !== 'none') {
-      loadDriverRides();
-    } else if (isOnline) {
+    if (isOnline && (!activeSection || activeSection.style.display === 'none')) {
       const reqSection = document.getElementById('rideRequestsSection');
       if (reqSection && reqSection.style.display !== 'none') {
-        pollRequests();
+        await pollRequests(false);
       }
     }
   }, 3000);
@@ -2168,10 +2178,12 @@ Pages['driver-dashboard_init'] = async function() {
 
       if (isOnline) {
         startGpsBroadcast();
+        lastRenderedReqSignature = '';
         App.toast('You are now Online! Watching for ride requests.', 'success');
-        await pollRequests();
+        await pollRequests(true);
       } else {
         stopGpsBroadcast();
+        lastRenderedReqSignature = '';
         App.toast('You are now Offline.', 'error');
       }
     } catch (e) {
@@ -2191,13 +2203,22 @@ Pages['driver-dashboard_init'] = async function() {
     sec.style.display = online ? 'block' : 'none';
   }
 
-  async function pollRequests() {
+  async function pollRequests(forceRedraw = false) {
     const list = document.getElementById('rideRequestsList');
     if (!list) return;
     try {
       const requests = await DB.getPendingRideRequests();
       if (!requests.length) {
-        list.innerHTML = '<p class="empty-msg">No ride requests right now. Stay online — requests appear here automatically.</p>';
+        if (lastRenderedReqSignature !== 'EMPTY' || forceRedraw) {
+          lastRenderedReqSignature = 'EMPTY';
+          list.innerHTML = '<p class="empty-msg">No ride requests right now. Stay online — requests appear here automatically.</p>';
+        }
+        return;
+      }
+
+      // Only rebuild DOM & maps when the request list or fare status actually changes (prevents 3s flicker)
+      const signature = requests.map(r => `${r.id}:${r.status}:${r.fareAmount || 0}`).join('|');
+      if (!forceRedraw && signature === lastRenderedReqSignature) {
         return;
       }
 
@@ -2205,6 +2226,8 @@ Pages['driver-dashboard_init'] = async function() {
       document.querySelectorAll('[id^="fareInput-"]').forEach(inp => {
         savedDrafts[inp.id] = inp.value;
       });
+
+      lastRenderedReqSignature = signature;
 
       list.innerHTML = requests.map(r => {
         const isWaitingPassenger = r.status === 'fare_offered';
@@ -2250,7 +2273,9 @@ Pages['driver-dashboard_init'] = async function() {
         );
       }
     } catch (e) {
-      list.innerHTML = '<p class="empty-msg">Waiting for ride requests...</p>';
+      if (!lastRenderedReqSignature) {
+        list.innerHTML = '<p class="empty-msg">Waiting for ride requests...</p>';
+      }
     }
   }
 
@@ -2272,7 +2297,7 @@ Pages['driver-dashboard_init'] = async function() {
     try {
       await DB.offerRideFare(reqId, fare);
       App.toast(`Fare quote (PGK ${fare.toFixed(2)}) sent to passenger!`, 'success');
-      await pollRequests();
+      await pollRequests(true);
     } catch (e) {
       App.toast(e.message || 'Could not send fare quote.', 'error');
     } finally {
@@ -2304,9 +2329,10 @@ Pages['driver-dashboard_init'] = async function() {
       document.getElementById('activeRideSection').style.display = 'none';
       driverActiveMap = null;
       hasFittedDriverBounds = false;
+      lastRenderedReqSignature = '';
       if (isOnline) {
         document.getElementById('rideRequestsSection').style.display = 'block';
-        await pollRequests();
+        await pollRequests(true);
       }
       await loadDriverRides();
       App.toast('Ride completed! Great job.', 'success');
