@@ -43,9 +43,8 @@ const _osrmRouteCache = new Map();
 async function fetchStreetRoute(startCoord, endCoord) {
   if (!startCoord || !endCoord) return null;
   const fallbackDist = calcDistanceMeters(startCoord, endCoord);
-  const fallbackDuration = fallbackDist ? Math.round(fallbackDist / 8.33) : null; // ~30 km/h town speed
+  const fallbackDuration = fallbackDist ? Math.round(fallbackDist / 8.33) : null;
 
-  // Round to ~20m grid so 3-second polling reuses cached road geometry smoothly without spamming OSRM
   const key = `${startCoord[0].toFixed(4)},${startCoord[1].toFixed(4)}->${endCoord[0].toFixed(4)},${endCoord[1].toFixed(4)}`;
   if (_osrmRouteCache.has(key)) {
     return _osrmRouteCache.get(key);
@@ -70,7 +69,7 @@ async function fetchStreetRoute(startCoord, endCoord) {
         return result;
       }
     }
-  } catch {}
+  } catch (e) {}
 
   return {
     coords: [startCoord, endCoord],
@@ -114,7 +113,10 @@ window.toggleExpandedMap = function(wrapperId, btnEl) {
     wrap.style.padding = '0';
     wrap.style.margin = '0';
     const mapDiv = wrap.querySelector('[id$="Map"]');
-    if (mapDiv) { mapDiv.style.height = '100vh'; mapDiv.style.borderRadius = '0'; }
+    if (mapDiv) {
+      mapDiv.style.height = '100vh';
+      mapDiv.style.borderRadius = '0';
+    }
     if (btnEl) btnEl.textContent = '✕ Exit Full Screen';
   } else {
     wrap.style.position = 'relative';
@@ -122,7 +124,11 @@ window.toggleExpandedMap = function(wrapperId, btnEl) {
     wrap.style.zIndex = '1';
     wrap.style.background = '';
     const mapDiv = wrap.querySelector('[id$="Map"]');
-    if (mapDiv) { mapDiv.style.height = '56vh'; mapDiv.style.minHeight = '380px'; mapDiv.style.borderRadius = '12px'; }
+    if (mapDiv) {
+      mapDiv.style.height = '56vh';
+      mapDiv.style.minHeight = '380px';
+      mapDiv.style.borderRadius = '12px';
+    }
     if (btnEl) btnEl.textContent = '⛶ Expand Map';
   }
   window.dispatchEvent(new Event('resize'));
@@ -153,7 +159,6 @@ function attachMapLayers(L, mapInstance, defaultStyle = 'satellite', showControl
     maxZoom: 19
   });
 
-  // High-resolution Satellite imagery + place/road labels overlay (free, no API key)
   const satelliteBase = L.tileLayer(
     'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
     { attribution: '© Esri Satellite', maxZoom: 19 }
@@ -195,7 +200,7 @@ async function reverseGeocodeLabel(lat, lng, fallbackTown) {
         placeLabel = `${landmark}, ${fallbackTown}`;
       }
     }
-  } catch {}
+  } catch (e) {}
   return placeLabel;
 }
 
@@ -215,7 +220,6 @@ function getMarkerCoords(entity, town, index = 0) {
 async function initSocialAuthUI(defaultRole = 'passenger') {
   const providers = await DB.getAuthProviders();
 
-  // 1. Google Identity Services
   if (providers.googleClientId) {
     const gWrap = document.getElementById('googleBtnContainer');
     if (gWrap) {
@@ -262,7 +266,6 @@ async function initSocialAuthUI(defaultRole = 'passenger') {
     if (gFallback) gFallback.style.display = 'flex';
   }
 
-  // 2. Facebook JavaScript SDK
   if (providers.facebookAppId && !document.getElementById('facebook-jssdk')) {
     window.fbAsyncInit = function() {
       window.FB.init({
@@ -1068,10 +1071,16 @@ Pages['pending-approval'] = function(user) {
 
 async function checkApprovalStatus() {
   const btn = document.getElementById('checkStatusBtn');
-  if (btn) { btn.disabled = true; btn.textContent = 'Checking...'; }
+  if (btn) {
+    btn.disabled = true;
+    btn.textContent = 'Checking...';
+  }
 
   const freshUser = await DB.refreshProfile();
-  if (btn) { btn.disabled = false; btn.textContent = 'Check Approval Status'; }
+  if (btn) {
+    btn.disabled = false;
+    btn.textContent = 'Check Approval Status';
+  }
 
   if (freshUser && freshUser.subscriptionStatus === 'active') {
     App.currentUser = freshUser;
@@ -1268,7 +1277,6 @@ Pages['passenger-dashboard_init'] = async function() {
     destPickerMap.setView(center, 15);
   };
 
-  // Open/close the interactive tap-to-pick destination map
   window.toggleDestinationMapPicker = async function(forceState) {
     const box = document.getElementById('destPickerBox');
     const btn = document.getElementById('pickDestMapBtn');
@@ -1294,7 +1302,6 @@ Pages['passenger-dashboard_init'] = async function() {
       destPickerMap = L.map('destPickerMap').setView(startCenter, 16);
       attachMapLayers(L, destPickerMap, 'satellite', true);
 
-      // Show passenger's current pickup pin for reference
       if (detectedPickupCoords) {
         const pickupIcon = L.divIcon({
           html: '<div style="font-size:20px;line-height:1;">📍</div>',
@@ -1340,7 +1347,6 @@ Pages['passenger-dashboard_init'] = async function() {
     setTimeout(() => destPickerMap && destPickerMap.invalidateSize(), 150);
   };
 
-  // Continuously stream passenger's live GPS while an accepted trip is active
   function startPassengerLiveStream(rideId) {
     if (!navigator.geolocation || passengerGpsWatchId !== null) return;
     passengerGpsWatchId = navigator.geolocation.watchPosition(
@@ -1360,7 +1366,6 @@ Pages['passenger-dashboard_init'] = async function() {
     }
   }
 
-  // Automatically detect passenger's exact GPS coordinates & street/landmark name
   window.detectPassengerGps = function() {
     const fromInput = document.getElementById('rideFrom');
     const hintEl = document.getElementById('gpsStatusHint');
@@ -1421,7 +1426,6 @@ Pages['passenger-dashboard_init'] = async function() {
 
     const isOngoingTrip = activeRide.status === 'accepted' || activeRide.status === 'in_progress';
 
-    // Expand map automatically once a driver accepts or starts the trip
     if (isOngoingTrip && wrapEl && !wrapEl.classList.contains('bkr-map-fullscreen')) {
       mapEl.style.height = '56vh';
       mapEl.style.minHeight = '380px';
@@ -1431,7 +1435,7 @@ Pages['passenger-dashboard_init'] = async function() {
     }
 
     const fallbackCenter = TOWN_COORDS[town] || TOWN_COORDS['Buka Town'];
-    const pickupCenter = (detectedPickupCoords)
+    const pickupCenter = detectedPickupCoords
       ? [detectedPickupCoords.lat, detectedPickupCoords.lng]
       : ((activeRide.pickupLat && activeRide.pickupLng)
           ? [parseFloat(activeRide.pickupLat), parseFloat(activeRide.pickupLng)]
@@ -1963,7 +1967,6 @@ Pages['driver-dashboard_init'] = async function() {
 
       const distBadge = document.getElementById('driverPassengerDistance');
 
-      // Stage 2: Passenger Picked Up (in_progress) -> Route to Destination
       if (rideStatus === 'in_progress') {
         const startCoords = currentDriverCoords || passCoords;
         const routeData = destCoords ? await fetchStreetRoute(startCoords, destCoords) : null;
@@ -2019,7 +2022,6 @@ Pages['driver-dashboard_init'] = async function() {
         return;
       }
 
-      // Stage 1: En route to pick up passenger (accepted)
       const pickupRouteData = currentDriverCoords ? await fetchStreetRoute(currentDriverCoords, passCoords) : null;
       const distText = pickupRouteData ? formatRoadDistance(pickupRouteData.distanceMeters) : '';
       const etaText = pickupRouteData ? formatEtaDuration(pickupRouteData.durationSeconds) : '';
@@ -2085,7 +2087,6 @@ Pages['driver-dashboard_init'] = async function() {
         driverActiveMap.setView(passCoords, 15);
       }
     } else {
-      // Reuse existing preview map instance if already initialized so satellite tiles never flicker
       let previewMap = mapEl._bkrMap;
       let previewLayer = mapEl._bkrLayer;
       if (!previewMap) {
@@ -2261,7 +2262,7 @@ Pages['driver-dashboard_init'] = async function() {
           );
           coords = { lat: pos.coords.latitude, lng: pos.coords.longitude };
           currentDriverCoords = [pos.coords.latitude, pos.coords.longitude];
-        } catch {}
+        } catch (e) {}
       }
       await DB.setDriverOnline(isOnline, coords);
       App.currentUser.isOnline = isOnline;
@@ -2308,7 +2309,6 @@ Pages['driver-dashboard_init'] = async function() {
         return;
       }
 
-      // Only rebuild DOM & maps when the request list or fare status actually changes (prevents 3s flicker)
       const signature = requests.map(r => `${r.id}:${r.status}:${r.fareAmount || 0}`).join('|');
       if (!forceRedraw && signature === lastRenderedReqSignature) {
         return;
