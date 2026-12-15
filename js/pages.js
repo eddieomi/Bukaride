@@ -1551,43 +1551,6 @@ Pages['passenger-dashboard_init'] = async function() {
         .addTo(driverMarkersLayer)
         .bindPopup(`<strong>Your Location:</strong> ${activeRide.from}`);
 
-      const coords = getMarkerCoords(activeRide, town, 0);
-      const distMeters = calcDistanceMeters(pickupCenter, coords);
-      const distText = formatDistanceLabel(distMeters);
-
-      const subEl = document.getElementById('trackerSubtitle');
-      if (subEl) {
-        subEl.innerHTML = `Live vehicle tracking${distText ? ` · <strong style="color:var(--green)">${distText}</strong>` : ''}`;
-      }
-
-      L.marker(coords, { icon: taxiIcon })
-        .addTo(driverMarkersLayer)
-        .bindPopup(`<strong>🚕 ${activeRide.driverName || 'Your Driver'}</strong><br>${activeRide.driverVehicle || 'Taxi'}${distText ? `<br><em>${distText}</em>` : ''}`)
-        .openPopup();
-
-      L.polyline([coords, pickupCenter], {
-        color: '#0f766e',
-        weight: 4,
-        dashArray: '8, 8',
-        opacity: 0.85
-      }).addTo(driverMarkersLayer);
-
-      if (hasFittedAcceptedBounds !== 'accepted') {
-        passengerMap.fitBounds([pickupCenter, coords], { padding: [45, 45], maxZoom: 16 });
-        hasFittedAcceptedBounds = 'accepted';
-      }
-    } else {
-      hasFittedAcceptedBounds = false;
-      const passengerIcon = L.divIcon({
-        html: '<div style="font-size:24px;line-height:1;">📍</div>',
-        className: 'bkr-map-pin',
-        iconSize: [28, 28],
-        iconAnchor: [14, 26]
-      });
-      L.marker(pickupCenter, { icon: passengerIcon })
-        .addTo(driverMarkersLayer)
-        .bindPopup(`<strong>Your Location:</strong> ${activeRide.from}`);
-
       const bounds = [pickupCenter];
       onlineDrivers.forEach((drv, idx) => {
         const coords = getMarkerCoords(drv, drv.town || town, idx);
