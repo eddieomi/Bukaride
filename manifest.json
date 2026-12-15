@@ -1,4 +1,5 @@
 {
+"id": "./",
 "name": "BukaRide — Bougainville's Ride Platform",
 "short_name": "BukaRide",
 "description": "Subscribe and ride. BukaRide connects passengers with trusted local taxi drivers across Buka Town and Arawa Town, Bougainville.",
@@ -8,18 +9,52 @@
 "orientation": "portrait",
 "background_color": "#f8f7f4",
 "theme_color": "#1D9E75",
+"categories": [
+"travel",
+"navigation",
+"transportation"
+],
+"prefer_related_applications": false,
 "icons": [
 {
-"src": "data:image/svg+xml,B",
+"src": "https://placehold.co/192x192/1D9E75/FFFFFF.png?text=BukaRide",
 "sizes": "192x192",
-"type": "image/svg+xml",
-"purpose": "any maskable"
+"type": "image/png",
+"purpose": "any"
 },
 {
-"src": "data:image/svg+xml,B",
+"src": "https://placehold.co/192x192/1D9E75/FFFFFF.png?text=B",
+"sizes": "192x192",
+"type": "image/png",
+"purpose": "maskable"
+},
+{
+"src": "https://placehold.co/512x512/1D9E75/FFFFFF.png?text=BukaRide",
 "sizes": "512x512",
-"type": "image/svg+xml",
-"purpose": "any maskable"
+"type": "image/png",
+"purpose": "any"
+},
+{
+"src": "https://placehold.co/512x512/1D9E75/FFFFFF.png?text=B",
+"sizes": "512x512",
+"type": "image/png",
+"purpose": "maskable"
+}
+],
+"screenshots": [
+{
+"src": "https://placehold.co/540x960/1D9E75/FFFFFF.png?text=BukaRide+Mobile+Ride+Booking",
+"sizes": "540x960",
+"type": "image/png",
+"form_factor": "narrow",
+"label": "Request rides across Buka Town and Arawa Town"
+},
+{
+"src": "https://placehold.co/1280x720/085041/FFFFFF.png?text=BukaRide+Live+Driver+Tracking",
+"sizes": "1280x720",
+"type": "image/png",
+"form_factor": "wide",
+"label": "Real-time driver tracking and direct fare quotes"
 }
 ]
 }
