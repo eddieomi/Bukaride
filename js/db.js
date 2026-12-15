@@ -278,6 +278,10 @@ const BukarideDB = {
         return apiRequest('/admin/dashboard', { method: 'GET' });
     },
 
+    async getPaymentProof(paymentId) {
+        return apiRequest(`/admin/payments/${encodeURIComponent(paymentId)}/proof`, { method: 'GET' });
+    },
+
     async reviewPayment(paymentId, decision, rejectionReason = '') {
         return apiRequest(`/admin/payments/${encodeURIComponent(paymentId)}/review`, {
             method: 'PATCH',
