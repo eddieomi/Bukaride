@@ -528,9 +528,9 @@ Pages['home'] = function(user) {
           <button class="btn btn-outline btn-lg" onclick="App.navigate('register', {role:'driver'})">Drive with Us</button>
         </div>
         <div class="hero-stats">
-          <div class="stat"><span class="stat-num">PGK 10</span><span class="stat-lbl">Passenger / month</span></div>
+          <div class="stat"><span class="stat-num">PGK 15</span><span class="stat-lbl">Passenger / month</span></div>
           <div class="stat-div"></div>
-          <div class="stat"><span class="stat-num">PGK 30</span><span class="stat-lbl">Driver / month</span></div>
+          <div class="stat"><span class="stat-num">PGK 150</span><span class="stat-lbl">Driver / month</span></div>
           <div class="stat-div"></div>
           <div class="stat"><span class="stat-num">2 Towns</span><span class="stat-lbl">Buka &amp; Arawa</span></div>
         </div>
@@ -572,7 +572,7 @@ Pages['home'] = function(user) {
           <div class="step-card">
             <div class="step-num">02</div>
             <h3>Pay via Bank Transfer</h3>
-            <p>Pay your subscription via online or mobile banking and send us the transfer reciept</p>
+            <p>Pay your subscription via online or mobile banking and send us the transfer receipt.</p>
           </div>
           <div class="step-card">
             <div class="step-num">03</div>
@@ -595,8 +595,8 @@ Pages['home'] = function(user) {
         <div class="pricing-grid">
           <div class="price-card">
             <div class="price-role">Passenger</div>
-            <div class="price-amount">PGK 10<span>/month</span></div>
-            <div class="price-alt">or PGK 100/year </div>
+            <div class="price-amount">PGK 15<span>/month</span></div>
+            <div class="price-alt">or PGK 150/year (save PGK 30)</div>
             <ul class="price-list">
               <li>✓ Unlimited ride requests</li>
               <li>✓ Buka Town &amp; Arawa Town coverage</li>
@@ -608,8 +608,8 @@ Pages['home'] = function(user) {
           <div class="price-card featured">
             <div class="featured-tag">FOR DRIVERS</div>
             <div class="price-role">Driver</div>
-            <div class="price-amount">PGK 30<span>/month</span></div>
-            <div class="price-alt">or PGK 200/year </div>
+            <div class="price-amount">PGK 150<span>/month</span></div>
+            <div class="price-alt">or PGK 1,500/year (save PGK 300)</div>
             <ul class="price-list">
               <li>✓ Keep 100% of passenger fares</li>
               <li>✓ Quote your own trip fares</li>
@@ -653,7 +653,7 @@ Pages['pricing'] = function(user) {
           <div class="price-card">
             <div class="price-role">Passenger Plan</div>
             <div class="price-amount">PGK 15<span>/month</span></div>
-            <div class="price-alt">Annual: PGK 100/year </div>
+            <div class="price-alt">Annual: PGK 150/year (2 months free)</div>
             <ul class="price-list">
               <li>✓ Unlimited ride requests</li>
               <li>✓ Buka Town &amp; Arawa Town</li>
@@ -665,8 +665,8 @@ Pages['pricing'] = function(user) {
           <div class="price-card featured">
             <div class="featured-tag">DRIVER PLAN</div>
             <div class="price-role">Driver Plan</div>
-            <div class="price-amount">PGK 30<span>/month</span></div>
-            <div class="price-alt">Annual: PGK 200/year </div>
+            <div class="price-amount">PGK 150<span>/month</span></div>
+            <div class="price-alt">Annual: PGK 1,500/year (2 months free)</div>
             <ul class="price-list">
               <li>✓ 0% commission — keep every kina</li>
               <li>✓ Instant passenger ride alerts</li>
@@ -696,12 +696,12 @@ Pages['how'] = function(user) {
     <section class="section" style="padding-top:3rem">
       <div class="container">
         <div class="section-tag">STEP-BY-STEP GUIDE</div>
-        <h2 class="section-title">How BukaRide Works</h2>
+        <h2 class="section-title">Up and running in minutes</h2>
         <div class="steps-grid">
-          <div class="step-card"><div class="step-num">01</div><h3>Register Online</h3><p>Choose Passenger or Driver, enter your name, PNG phone number, town (Buka or Arawa), and plan.</p></div>
-          <div class="step-card"><div class="step-num">02</div><h3>Get Your Reference Code</h3><p>The app generates a unique payment code (e.g. BKR-P-4821). Use this as your BSP transfer reference.</p></div>
-          <div class="step-card"><div class="step-num">03</div><h3>Transfer &amp; Upload Receipt</h3><p>Pay via BSP mobile banking, ATM, or branch deposit, then upload your receipt screenshot in the app.</p></div>
-          <div class="step-card"><div class="step-num">04</div><h3>Account Activated</h3><p>Our admin reviews your receipt and activates your account — usually within a few hours.</p></div>
+          <div class="step-card"><div class="step-num">01</div><h3>Create Your Account</h3><p>Sign up as a passenger or driver with your Gmail, phone number and town — Buka or Arawa.</p></div>
+          <div class="step-card"><div class="step-num">02</div><h3>Pay via Bank Transfer</h3><p>Pay your subscription via online or mobile banking and send us the transfer receipt.</p></div>
+          <div class="step-card"><div class="step-num">03</div><h3>Upload Payment Proof</h3><p>Snap a photo or screenshot of your transfer receipt and upload it directly in the app.</p></div>
+          <div class="step-card"><div class="step-num">04</div><h3>Ride or Drive Unlimited</h3><p>Once approved by our team, request rides or go online to accept passengers immediately.</p></div>
         </div>
         <div style="text-align:center;margin-top:2.5rem">
           <button class="btn btn-primary btn-lg" data-nav="register">Create Your Account Now →</button>
