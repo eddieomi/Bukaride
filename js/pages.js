@@ -235,12 +235,13 @@ async function initSocialAuthUI(defaultRole = 'passenger') {
               const town = townEl ? townEl.value : 'Buka Town';
               const res = await DB.loginWithGoogle(response.credential, { role, town });
               App.currentUser = res.user;
-              if (res.isNewUser || (res.user && res.user.subscriptionStatus !== 'active')) {
-                App.toast('Account created! Please complete your subscription payment.', 'success');
-                App.navigate('payment-proof');
-              } else {
-                App.toast('Signed in with Google!', 'success');
+              const hasTrial = res.user && res.user.subscriptionStatus === 'trial' && (res.user.freeTripsRemaining ?? 5) > 0;
+              if (res.user && (res.user.subscriptionStatus === 'active' || hasTrial)) {
+                App.toast(res.isNewUser ? 'Welcome! You have 5 free trial trips.' : 'Signed in with Google!', 'success');
                 App.route();
+              } else {
+                App.toast('Please complete your subscription payment.', 'info');
+                App.navigate('payment-proof');
               }
             } catch (err) {
               App.toast(err.message || 'Google sign-in failed.', 'error');
@@ -305,12 +306,13 @@ async function initSocialAuthUI(defaultRole = 'passenger') {
           const town = townEl ? townEl.value : 'Buka Town';
           const res = await DB.loginWithFacebook(response.authResponse.accessToken, { role, town });
           App.currentUser = res.user;
-          if (res.isNewUser || (res.user && res.user.subscriptionStatus !== 'active')) {
-            App.toast('Account created! Please complete your subscription payment.', 'success');
-            App.navigate('payment-proof');
-          } else {
-            App.toast('Signed in with Facebook!', 'success');
+          const hasTrial = res.user && res.user.subscriptionStatus === 'trial' && (res.user.freeTripsRemaining ?? 5) > 0;
+          if (res.user && (res.user.subscriptionStatus === 'active' || hasTrial)) {
+            App.toast(res.isNewUser ? 'Welcome! You have 5 free trial trips.' : 'Signed in with Facebook!', 'success');
             App.route();
+          } else {
+            App.toast('Please complete your subscription payment.', 'info');
+            App.navigate('payment-proof');
           }
         } catch (err) {
           App.toast(err.message || 'Facebook sign-in failed.', 'error');
@@ -384,12 +386,13 @@ async function initSocialAuthUI(defaultRole = 'passenger') {
       const res = await DB.verifyWhatsAppOtp(phone, code, { name, role, town });
       App.currentUser = res.user;
       window.closeWhatsAppModal();
-      if (res.isNewUser || (res.user && res.user.subscriptionStatus !== 'active')) {
-        App.toast('Account created! Please complete your subscription payment.', 'success');
-        App.navigate('payment-proof');
-      } else {
-        App.toast('Signed in with WhatsApp!', 'success');
+      const hasTrial = res.user && res.user.subscriptionStatus === 'trial' && (res.user.freeTripsRemaining ?? 5) > 0;
+      if (res.user && (res.user.subscriptionStatus === 'active' || hasTrial)) {
+        App.toast(res.isNewUser ? 'Welcome! You have 5 free trial trips.' : 'Signed in with WhatsApp!', 'success');
         App.route();
+      } else {
+        App.toast('Please complete your subscription payment.', 'info');
+        App.navigate('payment-proof');
       }
     } catch (err) {
       errEl.textContent = err.message || 'Invalid verification code.';
@@ -934,7 +937,8 @@ async function doRegister() {
     });
 
     App.currentUser = res.user;
-    App.navigate('payment-proof', { paymentId: res.payment ? res.payment.id : null, refCode, amount, plan });
+    App.toast('Account created! Enjoy your 5 free trial trips.', 'success');
+    App.route();
   } catch (err) {
     btn.disabled = false;
     btn.textContent = 'Continue to Payment →';
@@ -944,171 +948,24 @@ async function doRegister() {
 }
 
 // ============================================================================
-// PAYMENT & PROOF UPLOAD PAGE
-// ============================================================================
-Pages['payment-proof'] = function(user) {
-  const data = App._navData || {};
-  const role = user ? user.role : 'passenger';
-  const plan = data.plan || (user && user.subscriptionPlan) || 'monthly';
-  const amount = data.amount || (role === 'driver' ? (plan === 'annual' ? 1500 : 150) : (plan === 'annual' ? 150 : 15));
-  const refCode = data.refCode || App.genRef(role);
-  window._payData = { paymentId: data.paymentId || null, refCode, amount, plan };
-
-  return `
-    ${renderNav(user)}
-    <div class="auth-wrap">
-      <div class="auth-card auth-card-wide">
-        <div class="step-pill">Step 2 of 2 — Bank Transfer &amp; Receipt Upload</div>
-        <h2>Complete Your Subscription</h2>
-        <p class="auth-sub">Transfer <strong id="payAmountText">PGK ${amount}</strong> to BukaRide's BSP account, then upload your receipt below.</p>
-
-        ${!data.paymentId ? `
-        <div class="form-group">
-          <label>Select Subscription Plan</label>
-          <div style="display:grid;grid-template-columns:1fr 1fr;gap:0.6rem;">
-            <button type="button" id="payPlanMonthlyBtn" class="role-tab ${plan==='monthly'?'active':''}" onclick="switchProofPlan('monthly')">
-              Monthly (PGK ${role==='driver'?150:15})
-            </button>
-            <button type="button" id="payPlanAnnualBtn" class="role-tab ${plan==='annual'?'active':''}" onclick="switchProofPlan('annual')">
-              Annual (PGK ${role==='driver'?1500:150})
-            </button>
-          </div>
-        </div>` : ''}
-
-        <div class="transfer-box">
-          <div class="tb-row"><span>Bank</span><strong>Bank South Pacific (BSP)</strong></div>
-          <div class="tb-row"><span>Account Name</span><strong>BukaRide Services PNG</strong></div>
-          <div class="tb-row"><span>Account Number</span><strong>7014 8823 91</strong></div>
-          <div class="tb-row"><span>Amount Due</span><strong class="accent" id="payDueLabel">PGK ${amount} (${plan})</strong></div>
-          <div class="tb-row ref-row">
-            <span>Your Reference Code</span>
-            <div class="ref-copy">
-              <strong id="refCodeText">${refCode}</strong>
-              <button type="button" class="btn btn-sm btn-outline" onclick="copyRef()">Copy</button>
-            </div>
-          </div>
-        </div>
-        <p class="bi-note" style="margin-bottom:1.25rem">⚠️ You must enter <strong>${refCode}</strong> in your BSP transfer description so we can match your payment.</p>
-
-        <div id="proofError" class="alert alert-error" style="display:none"></div>
-        <div class="form-group">
-          <label>Upload Payment Receipt / Screenshot *</label>
-          <div class="upload-zone" id="uploadZone" onclick="document.getElementById('proofFile').click()">
-            <div id="uploadPreview">
-              <div class="uz-icon">📎</div>
-              <div class="uz-text">Tap to select receipt photo or screenshot</div>
-              <div class="uz-sub">JPG, PNG, or PDF (max 5MB)</div>
-            </div>
-          </div>
-          <input type="file" id="proofFile" accept="image/*,.pdf" style="display:none" onchange="handleProofFile(this)" />
-        </div>
-
-        <button class="btn btn-primary btn-block" id="proofBtn" onclick="submitProof()">Submit Payment Proof →</button>
-      </div>
-    </div>`;
-};
-
-function switchProofPlan(newPlan) {
-  const role = (App.currentUser && App.currentUser.role) || 'passenger';
-  const amount = role === 'driver' ? (newPlan === 'annual' ? 1500 : 150) : (newPlan === 'annual' ? 150 : 15);
-  if (window._payData) {
-    window._payData.plan = newPlan;
-    window._payData.amount = amount;
-  }
-  const mBtn = document.getElementById('payPlanMonthlyBtn');
-  const aBtn = document.getElementById('payPlanAnnualBtn');
-  if (mBtn) mBtn.classList.toggle('active', newPlan === 'monthly');
-  if (aBtn) aBtn.classList.toggle('active', newPlan === 'annual');
-  const amtTxt = document.getElementById('payAmountText');
-  const dueLbl = document.getElementById('payDueLabel');
-  if (amtTxt) amtTxt.textContent = `PGK ${amount}`;
-  if (dueLbl) dueLbl.textContent = `PGK ${amount} (${newPlan})`;
-}
-
-function copyRef() {
-  const txt = document.getElementById('refCodeText').textContent;
-  navigator.clipboard && navigator.clipboard.writeText(txt);
-  App.toast('Reference code copied!', 'success');
-}
-
-function handleProofFile(input) {
-  const file = input.files[0];
-  if (!file) return;
-  if (file.size > 5 * 1024 * 1024) {
-    App.toast('File too large. Max 5MB.', 'error');
-    return;
-  }
-  window._proofFileObj = file;
-  const preview = document.getElementById('uploadPreview');
-  if (file.type.startsWith('image/')) {
-    const reader = new FileReader();
-    reader.onload = e => {
-      preview.innerHTML = `<img src="${e.target.result}" class="proof-thumb" /><div class="uz-sub">${file.name}</div>`;
-    };
-    reader.readAsDataURL(file);
-  } else {
-    preview.innerHTML = `<div class="uz-icon">📄</div><div class="uz-text">${file.name}</div>`;
-  }
-}
-
-async function submitProof() {
-  const errEl = document.getElementById('proofError');
-  const btn = document.getElementById('proofBtn');
-  errEl.style.display = 'none';
-
-  if (!window._proofFileObj) {
-    errEl.textContent = 'Please upload your bank transfer receipt or screenshot.';
-    errEl.style.display = 'block';
-    return;
-  }
-
-  btn.disabled = true;
-  btn.textContent = 'Uploading receipt...';
-
-  try {
-    const pd = window._payData;
-    let paymentId = pd.paymentId;
-
-    if (!paymentId) {
-      const created = await DB.createSubscriptionPayment({
-        refCode: pd.refCode,
-        plan: pd.plan,
-        amount: pd.amount,
-        role: App.currentUser.role,
-        town: App.currentUser.town
-      });
-      paymentId = created.payment.id;
-    }
-
-    await DB.uploadPaymentProof(paymentId, window._proofFileObj);
-    window._proofFileObj = null;
-    App.navigate('pending-approval');
-  } catch (err) {
-    btn.disabled = false;
-    btn.textContent = 'Submit Payment Proof →';
-    errEl.textContent = err.message || 'Failed to upload receipt.';
-    errEl.style.display = 'block';
-  }
-}
-
-// ============================================================================
-// PENDING APPROVAL PAGE
+// PENDING APPROVAL / TRIAL EXPIRED PAGE
 // ============================================================================
 Pages['pending-approval'] = function(user) {
+  const isTrialEnded = user && (user.subscriptionStatus === 'trial_expired' || (user.subscriptionStatus === 'trial' && (user.freeTripsRemaining ?? 0) === 0));
   return `
     ${renderNav(user)}
     <div class="auth-wrap">
       <div class="auth-card" style="text-align:center">
-        <div class="pending-icon">⏳</div>
-        <h2>Subscription Activation Required</h2>
-        <p class="auth-sub">Welcome, <strong>${user ? user.name : ''}</strong>! Your account is currently pending subscription verification.</p>
+        <div class="pending-icon">${isTrialEnded ? '🎁' : '⏳'}</div>
+        <h2>${isTrialEnded ? '5 Free Trial Trips Completed!' : 'Subscription Activation Required'}</h2>
+        <p class="auth-sub">Welcome, <strong>${user ? user.name : ''}</strong>! ${isTrialEnded ? 'You have used all 5 of your free introductory trips on BukaRide.' : 'Your account is currently pending subscription verification.'}</p>
         <div class="pending-steps">
-          <div class="ps-item done">✓ Account created</div>
-          <div class="ps-item active">📎 Upload your BSP transfer receipt if you haven't yet</div>
-          <div class="ps-item active">⏳ Admin verification in progress</div>
+          <div class="ps-item done">✓ 5 Free Trial Trips Used</div>
+          <div class="ps-item active">📎 Pay via BSP Transfer &amp; upload your receipt to unlock unlimited trips</div>
+          <div class="ps-item active">⏳ Admin verification activates your plan</div>
         </div>
-        <p style="font-size:0.88rem;color:var(--muted);margin:1.25rem 0">Haven't uploaded your payment receipt yet? Tap below to select your plan and upload your BSP transfer proof.</p>
-        <button class="btn btn-primary btn-block" onclick="App.navigate('payment-proof')">📎 Upload Payment Receipt →</button>
+        <p style="font-size:0.88rem;color:var(--muted);margin:1.25rem 0">Tap below to select your Monthly or Annual subscription plan and upload your BSP transfer receipt.</p>
+        <button class="btn btn-primary btn-block" onclick="App.navigate('payment-proof')">📎 Subscribe &amp; Upload Receipt →</button>
         <button class="btn btn-outline btn-block" style="margin-top:0.65rem" id="checkStatusBtn" onclick="checkApprovalStatus()">Check Approval Status</button>
       </div>
     </div>`;
@@ -1140,6 +997,8 @@ async function checkApprovalStatus() {
 // PASSENGER DASHBOARD (AUTOMATIC GPS + TAP DESTINATION ON MAP + FARE APPROVAL)
 // ============================================================================
 Pages['passenger-dashboard'] = function(user) {
+  const isTrial = user.subscriptionStatus === 'trial';
+  const freeLeft = user.freeTripsRemaining ?? 5;
   const days = App.daysUntil(user.subscriptionExpiry);
 
   return `
@@ -1150,15 +1009,22 @@ Pages['passenger-dashboard'] = function(user) {
           <button class="sb-item active" onclick="showTab('home', this)">🏠 Home</button>
           <button class="sb-item" onclick="showTab('history', this)">📋 Ride History</button>
           <button class="sb-item" onclick="showTab('profile', this)">👤 Profile</button>
-          <button class="sb-item" onclick="App.navigate('payment-proof')">🔄 Renew Subscription</button>
+          <button class="sb-item" onclick="App.navigate('payment-proof')">🔄 ${isTrial ? 'Upgrade Plan' : 'Renew Subscription'}</button>
         </div>
         <div class="sb-sub-box">
-          <div class="ssb-plan">${(user.subscriptionPlan || 'monthly').toUpperCase()} PLAN</div>
-          <div class="ssb-days">${days} days left</div>
-          <div class="ssb-exp">Expires ${App.formatDate(user.subscriptionExpiry)}</div>
+          <div class="ssb-plan">${isTrial ? 'FREE TRIAL' : (user.subscriptionPlan || 'monthly').toUpperCase() + ' PLAN'}</div>
+          <div class="ssb-days">${isTrial ? `${freeLeft} of 5 free trips` : `${days} days left`}</div>
+          <div class="ssb-exp">${isTrial ? 'Subscribe anytime for unlimited rides' : `Expires ${App.formatDate(user.subscriptionExpiry)}`}</div>
         </div>
       </aside>
       <main class="dash-main">
+        ${isTrial ? `
+        <div style="background:#fef3c7;border:1.5px solid #f59e0b;border-radius:12px;padding:0.75rem 1rem;margin-bottom:1rem;display:flex;justify-content:space-between;align-items:center;gap:0.75rem;flex-wrap:wrap;">
+          <div style="font-size:0.86rem;color:#92400e;">
+            🎁 <strong>Free Trial:</strong> You have <strong>${freeLeft} of 5</strong> free trips remaining.
+          </div>
+          <button type="button" class="btn btn-sm btn-primary" onclick="App.navigate('payment-proof')">Subscribe Now</button>
+        </div>` : ''}
         <div id="tab-home">
           <div class="dash-header">
             <div>
@@ -1908,6 +1774,8 @@ function showTab(name, btn) {
 // DRIVER DASHBOARD (FARE QUOTES + PICKED UP -> DESTINATION ROUTE)
 // ============================================================================
 Pages['driver-dashboard'] = function(user) {
+  const isTrial = user.subscriptionStatus === 'trial';
+  const freeLeft = user.freeTripsRemaining ?? 5;
   const days = App.daysUntil(user.subscriptionExpiry);
 
   return `
@@ -1918,15 +1786,22 @@ Pages['driver-dashboard'] = function(user) {
           <button class="sb-item active" onclick="showDriverTab('drive', this)">🚕 Drive</button>
           <button class="sb-item" onclick="showDriverTab('trips', this)">📋 Trip History</button>
           <button class="sb-item" onclick="showDriverTab('profile', this)">👤 Profile</button>
-          <button class="sb-item" onclick="App.navigate('payment-proof')">🔄 Renew Subscription</button>
+          <button class="sb-item" onclick="App.navigate('payment-proof')">🔄 ${isTrial ? 'Upgrade Plan' : 'Renew Subscription'}</button>
         </div>
         <div class="sb-sub-box">
-          <div class="ssb-plan">DRIVER · ${(user.subscriptionPlan || 'monthly').toUpperCase()}</div>
-          <div class="ssb-days">${days} days left</div>
-          <div class="ssb-exp">Expires ${App.formatDate(user.subscriptionExpiry)}</div>
+          <div class="ssb-plan">${isTrial ? 'DRIVER · FREE TRIAL' : 'DRIVER · ' + (user.subscriptionPlan || 'monthly').toUpperCase()}</div>
+          <div class="ssb-days">${isTrial ? `${freeLeft} of 5 free trips` : `${days} days left`}</div>
+          <div class="ssb-exp">${isTrial ? '0% commission on trial trips' : `Expires ${App.formatDate(user.subscriptionExpiry)}`}</div>
         </div>
       </aside>
       <main class="dash-main">
+        ${isTrial ? `
+        <div style="background:#fef3c7;border:1.5px solid #f59e0b;border-radius:12px;padding:0.75rem 1rem;margin-bottom:1rem;display:flex;justify-content:space-between;align-items:center;gap:0.75rem;flex-wrap:wrap;">
+          <div style="font-size:0.86rem;color:#92400e;">
+            🎁 <strong>Driver Free Trial:</strong> <strong>${freeLeft} of 5</strong> free trips remaining (keep 100% of fares).
+          </div>
+          <button type="button" class="btn btn-sm btn-primary" onclick="App.navigate('payment-proof')">Subscribe Now</button>
+        </div>` : ''}
         <div id="dtab-drive">
           <div class="dash-header">
             <div>
@@ -2467,6 +2342,17 @@ Pages['driver-dashboard_init'] = async function() {
       driverActiveMap = null;
       hasFittedDriverBounds = false;
       lastRenderedReqSignature = '';
+
+      const freshUser = await DB.refreshProfile();
+      if (freshUser) {
+        App.currentUser = freshUser;
+        if (freshUser.subscriptionStatus !== 'active' && (freshUser.freeTripsRemaining ?? 0) <= 0) {
+          App.toast('Ride completed! You have finished your 5 free trial trips.', 'info');
+          App.route();
+          return;
+        }
+      }
+
       if (isOnline) {
         document.getElementById('rideRequestsSection').style.display = 'block';
         await pollRequests(true);
