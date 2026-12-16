@@ -21,12 +21,14 @@ const App = {
     const user = this.currentUser;
     if (user) {
       if (user.role === 'admin') return this.render('admin');
+      const hasTrialTrips = user.subscriptionStatus === 'trial' && (user.freeTripsRemaining ?? 5) > 0;
+      const hasAccess = user.subscriptionStatus === 'active' || hasTrialTrips;
       if (user.role === 'passenger') {
-        if (user.subscriptionStatus !== 'active') return this.render('pending-approval');
+        if (!hasAccess) return this.render('pending-approval');
         return this.render('passenger-dashboard');
       }
       if (user.role === 'driver') {
-        if (user.subscriptionStatus !== 'active') return this.render('pending-approval');
+        if (!hasAccess) return this.render('pending-approval');
         return this.render('driver-dashboard');
       }
     }
