@@ -653,7 +653,7 @@ Pages['pricing'] = function(user) {
           <div class="price-card">
             <div class="price-role">Passenger Plan</div>
             <div class="price-amount">PGK 15<span>/month</span></div>
-            <div class="price-alt">Annual: PGK 150/year (2 months free)</div>
+            <div class="price-alt">Annual: PGK 100/year </div>
             <ul class="price-list">
               <li>✓ Unlimited ride requests</li>
               <li>✓ Buka Town &amp; Arawa Town</li>
@@ -665,8 +665,8 @@ Pages['pricing'] = function(user) {
           <div class="price-card featured">
             <div class="featured-tag">DRIVER PLAN</div>
             <div class="price-role">Driver Plan</div>
-            <div class="price-amount">PGK 150<span>/month</span></div>
-            <div class="price-alt">Annual: PGK 1,500/year (2 months free)</div>
+            <div class="price-amount">PGK 30<span>/month</span></div>
+            <div class="price-alt">Annual: PGK 200/year </div>
             <ul class="price-list">
               <li>✓ 0% commission — keep every kina</li>
               <li>✓ Instant passenger ride alerts</li>
