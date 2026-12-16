@@ -530,7 +530,7 @@ Pages['home'] = function(user) {
         <div class="hero-stats">
           <div class="stat"><span class="stat-num">PGK 10</span><span class="stat-lbl">Passenger / month</span></div>
           <div class="stat-div"></div>
-          <div class="stat"><span class="stat-num">PGK 200</span><span class="stat-lbl">Driver / month</span></div>
+          <div class="stat"><span class="stat-num">PGK 30</span><span class="stat-lbl">Driver / month</span></div>
           <div class="stat-div"></div>
           <div class="stat"><span class="stat-num">2 Towns</span><span class="stat-lbl">Buka &amp; Arawa</span></div>
         </div>
