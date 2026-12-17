@@ -90,6 +90,36 @@ function makeMapPin(color, label) {
   });
 }
 
+// Fetch real driving route geometry between two coordinates (OSRM), with straight-line fallback
+async function drawRoadRoute(map, fromLat, fromLng, toLat, toLng, existingLayer, options = {}) {
+  if (existingLayer && map.hasLayer(existingLayer)) {
+    map.removeLayer(existingLayer);
+  }
+  const color = options.color || '#1D9E75';
+  const weight = options.weight || 4;
+  const fallbackDash = options.dashArray || '8, 6';
+
+  try {
+    const url = `https://router.project-osrm.org/route/v1/driving/${fromLng},${fromLat};${toLng},${toLat}?overview=full&geometries=geojson`;
+    const res = await fetch(url);
+    if (res.ok) {
+      const data = await res.json();
+      if (data.routes && data.routes[0] && data.routes[0].geometry) {
+        const coords = data.routes[0].geometry.coordinates.map(c => [c[1], c[0]]);
+        const routeLine = L.polyline(coords, { color, weight, opacity: 0.9 }).addTo(map);
+        map.fitBounds(routeLine.getBounds(), { padding: [36, 36] });
+        return routeLine;
+      }
+    }
+  } catch (err) {
+    console.warn('OSRM routing fallback to straight line:', err.message);
+  }
+
+  const line = L.polyline([[fromLat, fromLng], [toLat, toLng]], { color, weight, dashArray: fallbackDash }).addTo(map);
+  map.fitBounds(line.getBounds(), { padding: [36, 36] });
+  return line;
+}
+
 const Pages = {
   // =========================================================================
   // 1. HOME PAGE
@@ -832,27 +862,24 @@ const Pages = {
           if (dInput && !dInput.value.trim()) {
             dInput.value = `Pinned Destination (${lat.toFixed(4)}, ${lng.toFixed(4)})`;
           }
-        }
-        drawBookingRouteLine();
-      });
-    };
-
-    const drawBookingRouteLine = () => {
+    const drawBookingRouteLine = async () => {
       if (!bookingMap) return;
       if (bookingRouteLine) {
         bookingMap.removeLayer(bookingRouteLine);
         bookingRouteLine = null;
       }
       if (pickupCoords && dropoffCoords) {
-        bookingRouteLine = L.polyline(
-          [[pickupCoords.lat, pickupCoords.lng], [dropoffCoords.lat, dropoffCoords.lng]],
-          { color: '#1D9E75', weight: 4, dashArray: '8, 6' }
-        ).addTo(bookingMap);
-        bookingMap.fitBounds(bookingRouteLine.getBounds(), { padding: [32, 32] });
+        bookingRouteLine = await drawRoadRoute(
+          bookingMap,
+          pickupCoords.lat, pickupCoords.lng,
+          dropoffCoords.lat, dropoffCoords.lng,
+          bookingRouteLine,
+          { color: '#1D9E75', weight: 4 }
+        );
       }
     };
 
-    const updateTrackerMap = (ride) => {
+    const updateTrackerMap = async (ride) => {
       if (typeof L === 'undefined' || !document.getElementById('liveTrackerMap')) return;
       if (!trackerMap) {
         trackerMap = L.map('liveTrackerMap').setView(defaultCenter, 14);
@@ -886,7 +913,10 @@ const Pages = {
         points.push([drvLat, drvLng]);
       }
 
-      if (points.length >= 2) {
+      if (!isNaN(pLat) && !isNaN(pLng) && !isNaN(dLat) && !isNaN(dLng)) {
+        const routeLine = await drawRoadRoute(trackerMap, pLat, pLng, dLat, dLng, null, { color: '#1D9E75', weight: 4 });
+        trackerLayers.push(routeLine);
+      } else if (points.length >= 2) {
         const line = L.polyline(points, { color: '#1D9E75', weight: 4 }).addTo(trackerMap);
         trackerLayers.push(line);
         trackerMap.fitBounds(line.getBounds(), { padding: [36, 36] });
@@ -1214,10 +1244,7 @@ const Pages = {
   'driver-dashboard_init'() {
     let isOnline = Boolean(App.currentUser?.isOnline);
     let driverMap = null;
-    let driverMapLayers = [];
-    const defaultCenter = TOWN_CENTERS[App.currentUser?.town] || TOWN_CENTERS['Buka Town'];
-
-    const renderDriverRouteMap = (ride) => {
+    const renderDriverRouteMap = async (ride) => {
       const card = document.getElementById('driverActiveMapCard');
       if (!ride || typeof L === 'undefined') {
         if (card) card.style.display = 'none';
@@ -1249,7 +1276,10 @@ const Pages = {
         driverMapLayers.push(L.marker([dLat, dLng], { icon: makeMapPin('#D85A30', 'D') }).addTo(driverMap).bindPopup(`Dropoff: ${ride.to}`));
         points.push([dLat, dLng]);
       }
-      if (points.length >= 2) {
+      if (!isNaN(pLat) && !isNaN(pLng) && !isNaN(dLat) && !isNaN(dLng)) {
+        const routeLine = await drawRoadRoute(driverMap, pLat, pLng, dLat, dLng, null, { color: '#1D9E75', weight: 4 });
+        driverMapLayers.push(routeLine);
+      } else if (points.length >= 2) {
         const line = L.polyline(points, { color: '#1D9E75', weight: 4 }).addTo(driverMap);
         driverMapLayers.push(line);
         driverMap.fitBounds(line.getBounds(), { padding: [36, 36] });
