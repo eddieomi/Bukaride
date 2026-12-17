@@ -535,7 +535,7 @@ Pages['home'] = function(user) {
           <div class="stat-div"></div>
           <div class="stat"><span class="stat-num">PGK 50</span><span class="stat-lbl">Driver / month</span></div>
           <div class="stat-div"></div>
-          <div class="stat"><span class="stat-num">2 Towns</span><span class="stat-lbl">Buka &amp; Arawa</span></div>
+          <div class="stat"><span class="stat-num">5 Free</span><span class="stat-lbl">Trial trips on signup</span></div>
         </div>
       </div>
       <div class="hero-visual">
@@ -599,27 +599,29 @@ Pages['home'] = function(user) {
           <div class="price-card">
             <div class="price-role">Passenger</div>
             <div class="price-amount">PGK 15<span>/month</span></div>
-            <div class="price-alt">or PGK 50/year </div>
+            <div class="price-alt">or PGK 50/year (save PGK 130)</div>
             <ul class="price-list">
+              <li>✓ 5 free trial trips to start</li>
               <li>✓ Unlimited ride requests</li>
               <li>✓ Buka Town &amp; Arawa Town coverage</li>
               <li>✓ Verified drivers only</li>
               <li>✓ Direct driver fare quotes</li>
             </ul>
-            <button class="btn btn-primary btn-block" onclick="App.navigate('register',{role:'passenger'})">Subscribe as Passenger</button>
+            <button class="btn btn-primary btn-block" onclick="App.navigate('register',{role:'passenger'})">Start Free as Passenger</button>
           </div>
           <div class="price-card featured">
             <div class="featured-tag">FOR DRIVERS</div>
             <div class="price-role">Driver</div>
             <div class="price-amount">PGK 50<span>/month</span></div>
-            <div class="price-alt">or PGK 100/year </div>
+            <div class="price-alt">or PGK 100/year (save PGK 500)</div>
             <ul class="price-list">
+              <li>✓ 5 free trial trips to start</li>
               <li>✓ Keep 100% of passenger fares</li>
               <li>✓ Quote your own trip fares</li>
               <li>✓ Go online / offline anytime</li>
               <li>✓ Verified driver badge</li>
             </ul>
-            <button class="btn btn-primary btn-block" onclick="App.navigate('register',{role:'driver'})">Subscribe as Driver</button>
+            <button class="btn btn-primary btn-block" onclick="App.navigate('register',{role:'driver'})">Start Free as Driver</button>
           </div>
         </div>
       </div>
@@ -651,32 +653,34 @@ Pages['pricing'] = function(user) {
       <div class="container">
         <div class="section-tag">TRANSPARENT SUBSCRIPTIONS</div>
         <h2 class="section-title">One flat fee. Unlimited trips.</h2>
-        <p class="section-sub">Pay monthly or save 2 months free with an annual subscription via BSP Bank Transfer.</p>
+        <p class="section-sub">New users get 5 free trial trips first. Afterwards, pay monthly or save big with an annual subscription via BSP Bank Transfer.</p>
         <div class="pricing-grid">
           <div class="price-card">
             <div class="price-role">Passenger Plan</div>
             <div class="price-amount">PGK 15<span>/month</span></div>
-            <div class="price-alt">Annual: PGK 150/year (2 months free)</div>
+            <div class="price-alt">Annual: PGK 50/year (save PGK 130)</div>
             <ul class="price-list">
+              <li>✓ 5 free trial trips on sign-up</li>
               <li>✓ Unlimited ride requests</li>
               <li>✓ Buka Town &amp; Arawa Town</li>
               <li>✓ Verified local drivers</li>
               <li>✓ Ride history &amp; receipts</li>
             </ul>
-            <button class="btn btn-primary btn-block" onclick="App.navigate('register',{role:'passenger'})">Get Passenger Plan</button>
+            <button class="btn btn-primary btn-block" onclick="App.navigate('register',{role:'passenger'})">Start Free as Passenger</button>
           </div>
           <div class="price-card featured">
             <div class="featured-tag">DRIVER PLAN</div>
             <div class="price-role">Driver Plan</div>
-            <div class="price-amount">PGK 150<span>/month</span></div>
-            <div class="price-alt">Annual: PGK 1,500/year (2 months free)</div>
+            <div class="price-amount">PGK 50<span>/month</span></div>
+            <div class="price-alt">Annual: PGK 100/year (save PGK 500)</div>
             <ul class="price-list">
+              <li>✓ 5 free trial trips on sign-up</li>
               <li>✓ 0% commission — keep every kina</li>
               <li>✓ Instant passenger ride alerts</li>
               <li>✓ Toggle online/offline freely</li>
               <li>✓ Official BukaRide driver listing</li>
             </ul>
-            <button class="btn btn-primary btn-block" onclick="App.navigate('register',{role:'driver'})">Get Driver Plan</button>
+            <button class="btn btn-primary btn-block" onclick="App.navigate('register',{role:'driver'})">Start Free as Driver</button>
           </div>
         </div>
         <div class="bank-info-box">
@@ -782,7 +786,7 @@ Pages['register'] = function() {
     <div class="auth-wrap">
       <div class="auth-card auth-card-wide">
         <h2>Create your account</h2>
-        <p class="auth-sub">Step 1 of 2 — Your details &amp; subscription plan</p>
+        <p class="auth-sub">Get <strong>5 free trips</strong> immediately — no payment required until after your 5th trip.</p>
         <div id="regError" class="alert alert-error" style="display:none"></div>
 
         <div class="role-tabs">
@@ -833,12 +837,11 @@ Pages['register'] = function() {
           <input type="password" id="regPass" placeholder="At least 6 characters" />
         </div>
 
-        <div class="form-group">
-          <label>Subscription Plan *</label>
-          <div class="plan-cards" id="planCards"></div>
+        <div style="background:var(--teal-light);border:1px solid var(--teal);border-radius:10px;padding:0.75rem 0.9rem;margin-bottom:1rem;font-size:0.84rem;color:var(--teal-dark);">
+          🎁 <strong>5 Free Trial Trips Included:</strong> Ride or drive free for your first 5 completed trips. After your 5th trip, choose a Monthly or Annual plan to continue.
         </div>
 
-        <button class="btn btn-primary btn-block" id="regBtn" onclick="doRegister()">Continue to Payment →</button>
+        <button class="btn btn-primary btn-block" id="regBtn" onclick="doRegister()">Create Account (5 Free Trips) →</button>
         ${renderSocialAuthSection()}
         <p class="auth-footer">Already registered? <a href="#" data-nav="login">Sign in</a></p>
       </div>
@@ -862,8 +865,9 @@ function selectRole(role) {
 
 function renderPlanCards() {
   const role = window._regRole || 'passenger';
-  const monthly = role === 'driver' ? 150 : 15;
-  const annual = role === 'driver' ? 1500 : 150;
+  const monthly = role === 'driver' ? 50 : 15;
+  const annual = role === 'driver' ? 100 : 50;
+  const savings = role === 'driver' ? 500 : 130;
   const el = document.getElementById('planCards');
   if (!el) return;
   el.innerHTML = `
@@ -873,10 +877,10 @@ function renderPlanCards() {
       <div class="po-note">Billed every 30 days</div>
     </div>
     <div class="plan-opt ${window._regPlan==='annual'?'selected':''}" onclick="selectPlan('annual')">
-      <div class="po-badge">SAVE PGK ${role==='driver'?300:30}</div>
+      <div class="po-badge">SAVE PGK ${savings}</div>
       <div class="po-name">Annual</div>
       <div class="po-price">PGK ${annual}<span>/yr</span></div>
-      <div class="po-note">2 months free</div>
+      <div class="po-note">Best value</div>
     </div>`;
 }
 
@@ -915,9 +919,6 @@ async function doRegister() {
     return;
   }
 
-  const amount = role === 'driver' ? (plan === 'annual' ? 1500 : 150) : (plan === 'annual' ? 150 : 15);
-  const refCode = App.genRef(role);
-
   btn.disabled = true;
   btn.textContent = 'Creating account...';
 
@@ -930,10 +931,7 @@ async function doRegister() {
       role,
       town,
       vehicle: role === 'driver' ? plate : null,
-      make: role === 'driver' ? make : null,
-      plan,
-      amount,
-      refCode
+      make: role === 'driver' ? make : null
     });
 
     App.currentUser = res.user;
@@ -941,7 +939,7 @@ async function doRegister() {
     App.route();
   } catch (err) {
     btn.disabled = false;
-    btn.textContent = 'Continue to Payment →';
+    btn.textContent = 'Create Account (5 Free Trips) →';
     errEl.textContent = err.message || 'Registration failed.';
     errEl.style.display = 'block';
   }
