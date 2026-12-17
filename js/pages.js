@@ -533,7 +533,7 @@ Pages['home'] = function(user) {
         <div class="hero-stats">
           <div class="stat"><span class="stat-num">PGK 15</span><span class="stat-lbl">Passenger / month</span></div>
           <div class="stat-div"></div>
-          <div class="stat"><span class="stat-num">PGK 150</span><span class="stat-lbl">Driver / month</span></div>
+          <div class="stat"><span class="stat-num">PGK 50</span><span class="stat-lbl">Driver / month</span></div>
           <div class="stat-div"></div>
           <div class="stat"><span class="stat-num">2 Towns</span><span class="stat-lbl">Buka &amp; Arawa</span></div>
         </div>
@@ -599,7 +599,7 @@ Pages['home'] = function(user) {
           <div class="price-card">
             <div class="price-role">Passenger</div>
             <div class="price-amount">PGK 15<span>/month</span></div>
-            <div class="price-alt">or PGK 150/year (save PGK 30)</div>
+            <div class="price-alt">or PGK 50/year </div>
             <ul class="price-list">
               <li>✓ Unlimited ride requests</li>
               <li>✓ Buka Town &amp; Arawa Town coverage</li>
@@ -611,8 +611,8 @@ Pages['home'] = function(user) {
           <div class="price-card featured">
             <div class="featured-tag">FOR DRIVERS</div>
             <div class="price-role">Driver</div>
-            <div class="price-amount">PGK 150<span>/month</span></div>
-            <div class="price-alt">or PGK 1,500/year (save PGK 300)</div>
+            <div class="price-amount">PGK 50<span>/month</span></div>
+            <div class="price-alt">or PGK 100/year </div>
             <ul class="price-list">
               <li>✓ Keep 100% of passenger fares</li>
               <li>✓ Quote your own trip fares</li>
