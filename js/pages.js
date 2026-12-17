@@ -862,6 +862,11 @@ const Pages = {
           if (dInput && !dInput.value.trim()) {
             dInput.value = `Pinned Destination (${lat.toFixed(4)}, ${lng.toFixed(4)})`;
           }
+        }
+        drawBookingRouteLine();
+      });
+    };
+
     const drawBookingRouteLine = async () => {
       if (!bookingMap) return;
       if (bookingRouteLine) {
@@ -1244,6 +1249,10 @@ const Pages = {
   'driver-dashboard_init'() {
     let isOnline = Boolean(App.currentUser?.isOnline);
     let driverMap = null;
+    let driverMapLayers = [];
+    const userTown = App.currentUser?.town || 'Buka Town';
+    const defaultCenter = TOWN_CENTERS[userTown] || TOWN_CENTERS['Buka Town'];
+
     const renderDriverRouteMap = async (ride) => {
       const card = document.getElementById('driverActiveMapCard');
       if (!ride || typeof L === 'undefined') {
