@@ -191,6 +191,17 @@ const BukarideDB = {
         });
     },
 
+    async uploadDriverDocuments(profilePhotoFile, licenseDocFile) {
+        const formData = new FormData();
+        if (profilePhotoFile) formData.append('profilePhoto', profilePhotoFile);
+        if (licenseDocFile) formData.append('licenseDoc', licenseDocFile);
+
+        return apiRequest('/drivers/documents', {
+            method: 'POST',
+            body: formData
+        });
+    },
+
     // ========================================================================
     // 3. RIDE LIFECYCLE, ONLINE STATUS & LIVE TWO-WAY GPS LOCATION
     // ========================================================================
@@ -280,6 +291,10 @@ const BukarideDB = {
 
     async getPaymentProof(paymentId) {
         return apiRequest(`/admin/payments/${encodeURIComponent(paymentId)}/proof`, { method: 'GET' });
+    },
+
+    async getDriverDocuments(userId) {
+        return apiRequest(`/admin/drivers/${encodeURIComponent(userId)}/documents`, { method: 'GET' });
     },
 
     async reviewPayment(paymentId, decision, rejectionReason = '') {
