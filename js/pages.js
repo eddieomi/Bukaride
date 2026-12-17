@@ -1,4 +1,4 @@
-// BukaRide - Complete Frontend Pages, Live Map Tracker, Driver Docs & Admin Portal
+// BukaRide - Complete Frontend Pages, Interactive Leaflet Map, Route Tracker, Driver Docs & Admin Portal
 const BANK_DETAILS = {
   bank: 'BSP Financial Group',
   accountName: 'BukaRide PNG',
@@ -15,6 +15,12 @@ const PRICING = {
     monthly: { amount: 50, label: 'PGK 50', period: '/mo', note: 'Billed every 30 days' },
     annual: { amount: 100, label: 'PGK 100', period: '/yr', note: 'Save PGK 500/yr', badge: 'SAVE PGK 500' }
   }
+};
+
+// Default map centers for Bougainville towns
+const TOWN_CENTERS = {
+  'Buka Town': [-5.4219, 154.6728],
+  'Arawa Town': [-6.2298, 155.5656]
 };
 
 function renderNavbar(user) {
@@ -73,6 +79,15 @@ function renderTrialBanner(user) {
       <button type="button" class="btn btn-outline btn-sm" style="border-color:#d97706;color:#92400e;" onclick="App.navigate('payment-proof')">Subscribe Now</button>
     </div>
   `;
+}
+
+function makeMapPin(color, label) {
+  return L.divIcon({
+    className: 'bukaride-custom-pin',
+    html: `<div style="background:${color};color:#fff;width:28px;height:28px;border-radius:50%;display:flex;align-items:center;justify-content:center;font-weight:800;font-size:13px;border:2.5px solid #fff;box-shadow:0 2px 8px rgba(0,0,0,0.35);">${label}</div>`,
+    iconSize: [28, 28],
+    iconAnchor: [14, 14]
+  });
 }
 
 const Pages = {
@@ -301,7 +316,6 @@ const Pages = {
         }
       });
     }
-    if (typeof initSocialAuthUI === 'function') initSocialAuthUI();
   },
 
   // =========================================================================
@@ -649,7 +663,7 @@ const Pages = {
   },
 
   // =========================================================================
-  // 7. PASSENGER DASHBOARD (WITH DRIVER PHOTO & LICENSE VIEWER)
+  // 7. PASSENGER DASHBOARD (INTERACTIVE MAP + PIN PICKER + LIVE ROUTE TRACKER + DRIVER PHOTO/LICENSE)
   // =========================================================================
   'passenger-dashboard'(user) {
     return `
@@ -680,7 +694,7 @@ const Pages = {
               <span id="trackerStatusBadge" class="status-pill status-pending">Requested</span>
             </div>
 
-            <!-- Assigned Driver Details Banner (Only shown after passenger accepts fare) -->
+            <!-- Assigned Driver Details Banner -->
             <div id="assignedDriverBanner" style="display:none;background:#ecfdf5;border:1px solid #a7f3d0;border-radius:12px;padding:0.85rem;margin-bottom:0.85rem;">
               <div style="display:flex;justify-content:space-between;align-items:center;gap:0.75rem;">
                 <div style="display:flex;align-items:center;gap:0.75rem;">
@@ -697,7 +711,7 @@ const Pages = {
               </div>
             </div>
 
-            <!-- Driver Fare Offer Card (Shown when driver submits fare for passenger approval) -->
+            <!-- Driver Fare Offer Card -->
             <div id="fareOfferBanner" style="display:none;background:#fffbeb;border:2px solid #f59e0b;border-radius:12px;padding:1rem;margin-bottom:0.85rem;">
               <div style="font-size:0.75rem;font-weight:700;color:#b45309;text-transform:uppercase;letter-spacing:0.5px;">Driver Fare Quote Received</div>
               <div style="display:flex;justify-content:space-between;align-items:center;margin:0.4rem 0 0.65rem;gap:0.75rem;">
@@ -721,21 +735,34 @@ const Pages = {
             </div>
 
             <div id="trackerRouteSummary" style="font-size:0.9rem;color:var(--text-secondary);margin-bottom:0.75rem;"></div>
+            <!-- Live Route Tracker Map (Shown once a ride is active) -->
+            <div id="liveTrackerMap" style="height:290px;width:100%;border-radius:12px;border:1px solid var(--border);margin-bottom:0.85rem;z-index:1;"></div>
             <button type="button" id="cancelRideBtn" class="btn btn-outline btn-sm" style="color:var(--coral);border-color:var(--coral);">Cancel Request</button>
           </div>
 
           <div class="ride-box" id="requestRideBox">
             <h3>Request a Taxi</h3>
+            <p style="font-size:0.84rem;color:var(--text-secondary);margin-bottom:0.75rem;">
+              Select a pin mode below and <strong>tap directly on the map</strong> to set your Pickup (green) and Dropoff (orange) spots.
+            </p>
+            <div style="display:flex;gap:0.5rem;margin-bottom:0.65rem;flex-wrap:wrap;">
+              <button type="button" id="pinModePickup" class="btn btn-primary btn-sm">📍 Set Pickup Pin</button>
+              <button type="button" id="pinModeDropoff" class="btn btn-outline btn-sm">🏁 Set Dropoff Pin</button>
+              <button type="button" id="useMyGpsBtn" class="btn btn-outline btn-sm">📡 Use My GPS</button>
+            </div>
+            <!-- Interactive Pickup & Dropoff Map -->
+            <div id="passengerBookingMap" style="height:280px;width:100%;border-radius:12px;border:1px solid var(--border);margin-bottom:0.9rem;z-index:1;"></div>
+
             <form id="rideRequestForm">
               <div class="route-inputs" style="margin-bottom:0.85rem;">
                 <div class="ri-row">
                   <span class="stop-dot from"></span>
-                  <input type="text" id="pickupInput" required placeholder="Pickup location (e.g. Buka Market)" />
+                  <input type="text" id="pickupInput" required placeholder="Pickup location (tap map or type landmark)" />
                 </div>
                 <div class="ri-divider"></div>
                 <div class="ri-row">
                   <span class="stop-dot to"></span>
-                  <input type="text" id="dropoffInput" required placeholder="Destination (e.g. Airport / Hospital)" />
+                  <input type="text" id="dropoffInput" required placeholder="Destination (tap map or type landmark)" />
                 </div>
               </div>
               <button type="submit" id="requestRideBtn" class="btn btn-primary btn-block">Request Ride</button>
@@ -762,6 +789,148 @@ const Pages = {
 
   'passenger-dashboard_init'() {
     let activeRideId = null;
+    let pinMode = 'pickup';
+    let pickupCoords = null;
+    let dropoffCoords = null;
+    let bookingMap = null;
+    let trackerMap = null;
+    let bookingPickupMarker = null;
+    let bookingDropoffMarker = null;
+    let bookingRouteLine = null;
+    let bookingDriverMarkers = [];
+    let trackerLayers = [];
+
+    const userTown = App.currentUser?.town || 'Buka Town';
+    const defaultCenter = TOWN_CENTERS[userTown] || TOWN_CENTERS['Buka Town'];
+
+    const initBookingMap = () => {
+      if (typeof L === 'undefined' || bookingMap || !document.getElementById('passengerBookingMap')) return;
+      bookingMap = L.map('passengerBookingMap').setView(defaultCenter, 14);
+      L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+        attribution: '© OpenStreetMap'
+      }).addTo(bookingMap);
+
+      bookingMap.on('click', (e) => {
+        const { lat, lng } = e.latlng;
+        if (pinMode === 'pickup') {
+          pickupCoords = { lat, lng };
+          if (bookingPickupMarker) bookingPickupMarker.setLatLng([lat, lng]);
+          else bookingPickupMarker = L.marker([lat, lng], { icon: makeMapPin('#1D9E75', 'P') }).addTo(bookingMap).bindPopup('Pickup Pin');
+          const pInput = document.getElementById('pickupInput');
+          if (pInput && !pInput.value.trim()) {
+            pInput.value = `Pinned Pickup (${lat.toFixed(4)}, ${lng.toFixed(4)})`;
+          }
+          // Automatically switch to dropoff pin mode after setting pickup
+          pinMode = 'dropoff';
+          document.getElementById('pinModePickup')?.classList.replace('btn-primary', 'btn-outline');
+          document.getElementById('pinModeDropoff')?.classList.replace('btn-outline', 'btn-primary');
+        } else {
+          dropoffCoords = { lat, lng };
+          if (bookingDropoffMarker) bookingDropoffMarker.setLatLng([lat, lng]);
+          else bookingDropoffMarker = L.marker([lat, lng], { icon: makeMapPin('#D85A30', 'D') }).addTo(bookingMap).bindPopup('Destination Pin');
+          const dInput = document.getElementById('dropoffInput');
+          if (dInput && !dInput.value.trim()) {
+            dInput.value = `Pinned Destination (${lat.toFixed(4)}, ${lng.toFixed(4)})`;
+          }
+        }
+        drawBookingRouteLine();
+      });
+    };
+
+    const drawBookingRouteLine = () => {
+      if (!bookingMap) return;
+      if (bookingRouteLine) {
+        bookingMap.removeLayer(bookingRouteLine);
+        bookingRouteLine = null;
+      }
+      if (pickupCoords && dropoffCoords) {
+        bookingRouteLine = L.polyline(
+          [[pickupCoords.lat, pickupCoords.lng], [dropoffCoords.lat, dropoffCoords.lng]],
+          { color: '#1D9E75', weight: 4, dashArray: '8, 6' }
+        ).addTo(bookingMap);
+        bookingMap.fitBounds(bookingRouteLine.getBounds(), { padding: [32, 32] });
+      }
+    };
+
+    const updateTrackerMap = (ride) => {
+      if (typeof L === 'undefined' || !document.getElementById('liveTrackerMap')) return;
+      if (!trackerMap) {
+        trackerMap = L.map('liveTrackerMap').setView(defaultCenter, 14);
+        L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+          attribution: '© OpenStreetMap'
+        }).addTo(trackerMap);
+      }
+      setTimeout(() => trackerMap && trackerMap.invalidateSize(), 150);
+
+      trackerLayers.forEach(layer => trackerMap.removeLayer(layer));
+      trackerLayers = [];
+      const points = [];
+
+      const pLat = parseFloat(ride.pickupLat);
+      const pLng = parseFloat(ride.pickupLng);
+      const dLat = parseFloat(ride.dropoffLat);
+      const dLng = parseFloat(ride.dropoffLng);
+      const drvLat = parseFloat(ride.driverLat);
+      const drvLng = parseFloat(ride.driverLng);
+
+      if (!isNaN(pLat) && !isNaN(pLng)) {
+        trackerLayers.push(L.marker([pLat, pLng], { icon: makeMapPin('#1D9E75', 'P') }).addTo(trackerMap).bindPopup(`Pickup: ${ride.from}`));
+        points.push([pLat, pLng]);
+      }
+      if (!isNaN(dLat) && !isNaN(dLng)) {
+        trackerLayers.push(L.marker([dLat, dLng], { icon: makeMapPin('#D85A30', 'D') }).addTo(trackerMap).bindPopup(`Destination: ${ride.to}`));
+        points.push([dLat, dLng]);
+      }
+      if (!isNaN(drvLat) && !isNaN(drvLng)) {
+        trackerLayers.push(L.marker([drvLat, drvLng], { icon: makeMapPin('#0f172a', '🚕') }).addTo(trackerMap).bindPopup(`${ride.driverName || 'Driver'} (Live)`));
+        points.push([drvLat, drvLng]);
+      }
+
+      if (points.length >= 2) {
+        const line = L.polyline(points, { color: '#1D9E75', weight: 4 }).addTo(trackerMap);
+        trackerLayers.push(line);
+        trackerMap.fitBounds(line.getBounds(), { padding: [36, 36] });
+      } else if (points.length === 1) {
+        trackerMap.setView(points[0], 15);
+      } else {
+        trackerMap.setView(TOWN_CENTERS[ride.town] || defaultCenter, 14);
+      }
+    };
+
+    // Pin mode toggle buttons
+    document.getElementById('pinModePickup')?.addEventListener('click', () => {
+      pinMode = 'pickup';
+      document.getElementById('pinModePickup')?.classList.replace('btn-outline', 'btn-primary');
+      document.getElementById('pinModeDropoff')?.classList.replace('btn-primary', 'btn-outline');
+    });
+    document.getElementById('pinModeDropoff')?.addEventListener('click', () => {
+      pinMode = 'dropoff';
+      document.getElementById('pinModeDropoff')?.classList.replace('btn-outline', 'btn-primary');
+      document.getElementById('pinModePickup')?.classList.replace('btn-primary', 'btn-outline');
+    });
+    document.getElementById('useMyGpsBtn')?.addEventListener('click', () => {
+      if (!navigator.geolocation) return App.toast('GPS is not supported on this device.', 'error');
+      navigator.geolocation.getCurrentPosition(
+        (pos) => {
+          const lat = pos.coords.latitude;
+          const lng = pos.coords.longitude;
+          pickupCoords = { lat, lng };
+          initBookingMap();
+          if (bookingMap) {
+            bookingMap.setView([lat, lng], 16);
+            if (bookingPickupMarker) bookingPickupMarker.setLatLng([lat, lng]);
+            else bookingPickupMarker = L.marker([lat, lng], { icon: makeMapPin('#1D9E75', 'P') }).addTo(bookingMap).bindPopup('My GPS Pickup');
+            drawBookingRouteLine();
+          }
+          const pInput = document.getElementById('pickupInput');
+          if (pInput) pInput.value = `My Current Location (${lat.toFixed(4)}, ${lng.toFixed(4)})`;
+          App.toast('Pickup pin set to your GPS location!');
+        },
+        () => App.toast('Could not access GPS. Please tap the map instead.', 'error')
+      );
+    });
+
+    initBookingMap();
 
     const loadPassengerData = async () => {
       try {
@@ -772,6 +941,22 @@ const Pages = {
 
         const countEl = document.getElementById('onlineDriversCount');
         if (countEl) countEl.textContent = `${drivers.length} driver${drivers.length === 1 ? '' : 's'} online`;
+
+        // Show online drivers on the booking map
+        if (bookingMap) {
+          bookingDriverMarkers.forEach(m => bookingMap.removeLayer(m));
+          bookingDriverMarkers = [];
+          drivers.forEach(d => {
+            const dLat = parseFloat(d.lat);
+            const dLng = parseFloat(d.lng);
+            if (!isNaN(dLat) && !isNaN(dLng)) {
+              const m = L.marker([dLat, dLng], { icon: makeMapPin('#0f172a', '🚕') })
+                .addTo(bookingMap)
+                .bindPopup(`<strong>${d.name}</strong><br/>${d.vehicle || 'Taxi'}`);
+              bookingDriverMarkers.push(m);
+            }
+          });
+        }
 
         const activeRide = [...rides].reverse().find(r => ['requested', 'fare_offered', 'accepted', 'in_progress'].includes(r.status));
         const tracker = document.getElementById('activeRideTracker');
@@ -787,6 +972,7 @@ const Pages = {
           reqBox.style.display = 'none';
           badge.textContent = activeRide.status.replace('_', ' ');
           document.getElementById('trackerRouteSummary').textContent = `${activeRide.from} → ${activeRide.to}`;
+          updateTrackerMap(activeRide);
 
           if (activeRide.status === 'accepted' || activeRide.status === 'in_progress') {
             document.getElementById('trackerHeaderTitle').textContent = activeRide.status === 'in_progress'
@@ -876,6 +1062,7 @@ const Pages = {
           activeRideId = null;
           tracker.style.display = 'none';
           reqBox.style.display = 'block';
+          setTimeout(() => bookingMap && bookingMap.invalidateSize(), 150);
         }
 
         const list = document.getElementById('recentRidesList');
@@ -924,10 +1111,19 @@ const Pages = {
           await DB.createRideRequest({
             from: document.getElementById('pickupInput').value.trim(),
             to: document.getElementById('dropoffInput').value.trim(),
-            town: App.currentUser?.town || 'Buka Town'
+            town: App.currentUser?.town || 'Buka Town',
+            pickupLat: pickupCoords ? pickupCoords.lat : null,
+            pickupLng: pickupCoords ? pickupCoords.lng : null,
+            dropoffLat: dropoffCoords ? dropoffCoords.lat : null,
+            dropoffLng: dropoffCoords ? dropoffCoords.lng : null
           });
           App.toast('Ride requested! Waiting for driver quotes.');
           form.reset();
+          pickupCoords = null;
+          dropoffCoords = null;
+          if (bookingPickupMarker) { bookingMap.removeLayer(bookingPickupMarker); bookingPickupMarker = null; }
+          if (bookingDropoffMarker) { bookingMap.removeLayer(bookingDropoffMarker); bookingDropoffMarker = null; }
+          if (bookingRouteLine) { bookingMap.removeLayer(bookingRouteLine); bookingRouteLine = null; }
           loadPassengerData();
         } catch (err) {
           App.toast(err.message || 'Could not request ride.', 'error');
@@ -969,7 +1165,7 @@ const Pages = {
   },
 
   // =========================================================================
-  // 8. DRIVER DASHBOARD
+  // 8. DRIVER DASHBOARD (WITH ACTIVE TRIP ROUTE MAP)
   // =========================================================================
   'driver-dashboard'(user) {
     return `
@@ -999,6 +1195,12 @@ const Pages = {
             </button>
           </div>
 
+          <div id="driverActiveMapCard" class="ride-box" style="display:none;">
+            <h3 style="margin-bottom:0.5rem;">Active Trip Route</h3>
+            <div id="driverActiveRouteText" style="font-size:0.88rem;color:var(--text-secondary);margin-bottom:0.65rem;"></div>
+            <div id="driverRouteMap" style="height:260px;width:100%;border-radius:12px;border:1px solid var(--border);z-index:1;"></div>
+          </div>
+
           <div class="section-label">INCOMING RIDE REQUESTS</div>
           <div id="driverRequestsList"><p class="empty-msg">Loading requests...</p></div>
 
@@ -1011,6 +1213,52 @@ const Pages = {
 
   'driver-dashboard_init'() {
     let isOnline = Boolean(App.currentUser?.isOnline);
+    let driverMap = null;
+    let driverMapLayers = [];
+    const defaultCenter = TOWN_CENTERS[App.currentUser?.town] || TOWN_CENTERS['Buka Town'];
+
+    const renderDriverRouteMap = (ride) => {
+      const card = document.getElementById('driverActiveMapCard');
+      if (!ride || typeof L === 'undefined') {
+        if (card) card.style.display = 'none';
+        return;
+      }
+      card.style.display = 'block';
+      document.getElementById('driverActiveRouteText').textContent =
+        `${ride.passengerName || 'Passenger'}: ${ride.from} → ${ride.to}`;
+
+      if (!driverMap) {
+        driverMap = L.map('driverRouteMap').setView(defaultCenter, 14);
+        L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+          attribution: '© OpenStreetMap'
+        }).addTo(driverMap);
+      }
+      setTimeout(() => driverMap && driverMap.invalidateSize(), 150);
+
+      driverMapLayers.forEach(l => driverMap.removeLayer(l));
+      driverMapLayers = [];
+      const points = [];
+      const pLat = parseFloat(ride.pickupLat), pLng = parseFloat(ride.pickupLng);
+      const dLat = parseFloat(ride.dropoffLat), dLng = parseFloat(ride.dropoffLng);
+
+      if (!isNaN(pLat) && !isNaN(pLng)) {
+        driverMapLayers.push(L.marker([pLat, pLng], { icon: makeMapPin('#1D9E75', 'P') }).addTo(driverMap).bindPopup(`Pickup: ${ride.from}`));
+        points.push([pLat, pLng]);
+      }
+      if (!isNaN(dLat) && !isNaN(dLng)) {
+        driverMapLayers.push(L.marker([dLat, dLng], { icon: makeMapPin('#D85A30', 'D') }).addTo(driverMap).bindPopup(`Dropoff: ${ride.to}`));
+        points.push([dLat, dLng]);
+      }
+      if (points.length >= 2) {
+        const line = L.polyline(points, { color: '#1D9E75', weight: 4 }).addTo(driverMap);
+        driverMapLayers.push(line);
+        driverMap.fitBounds(line.getBounds(), { padding: [36, 36] });
+      } else if (points.length === 1) {
+        driverMap.setView(points[0], 15);
+      } else {
+        driverMap.setView(TOWN_CENTERS[ride.town] || defaultCenter, 14);
+      }
+    };
 
     const toggleBtn = document.getElementById('onlineToggleBtn');
     const statusText = document.getElementById('driverStatusText');
@@ -1035,6 +1283,9 @@ const Pages = {
           DB.getPendingRideRequests().catch(() => []),
           DB.getMyRides().catch(() => [])
         ]);
+
+        const activeTrip = [...myRides].reverse().find(r => ['accepted', 'in_progress'].includes(r.status));
+        renderDriverRouteMap(activeTrip);
 
         const reqBox = document.getElementById('driverRequestsList');
         if (reqBox) {
